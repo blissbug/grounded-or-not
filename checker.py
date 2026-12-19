@@ -356,6 +356,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument("reference", help="path to the reference document")
     parser.add_argument("answer", help="path to the answer to check")
+    parser.add_argument(
+        "--judge", choices=("lexical", "nli-small", "nli-base"), default="lexical",
+        help="support judge (default: lexical; NLI requires optional dependencies)",
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -365,7 +369,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"checker.py: error: {error}", file=sys.stderr)
         return 2
 
-    results = check_answer(reference, answer)
+    try:
+        if args.judge == "lexical":
+            judge = check_support
+        else:
+            from nli_judge import make_judge
+
+            judge = make_judge(args.judge)
+        results = check_answer(reference, answer, judge=judge)
+    except (OSError, RuntimeError, ValueError, ImportError) as error:
+        print(f"checker.py: error: {error}", file=sys.stderr)
+        return 2
     try:
         sys.stdout.reconfigure(encoding="utf-8")
     except (AttributeError, OSError):
