@@ -24,7 +24,7 @@ import checker
 
 DEFAULT_CASES = Path(__file__).resolve().parent / "eval" / "cases.json"
 SPLITS = ("tune", "heldout", "all")
-JUDGES = ("lexical",)
+JUDGES = ("lexical", "nli-small", "nli-base")
 VERDICTS = ("supported", "unclear", "unsupported")
 
 
@@ -55,10 +55,17 @@ def load_cases(path: Path = DEFAULT_CASES) -> list[dict[str, str]]:
     return cases
 
 
-def load_judge(name: str) -> checker.Judge:
-    """Return a judge callable by CLI name."""
+def load_judge(name: str, threshold: float | None = None) -> checker.Judge:
+    """Return a judge callable by CLI name, importing NLI dependencies lazily."""
     if name == "lexical":
         return checker.check_support
+    if name in ("nli-small", "nli-base"):
+        import nli_judge
+
+        chosen = (
+            nli_judge.default_threshold(name) if threshold is None else threshold
+        )
+        return nli_judge.make_judge(name, threshold=chosen)
     raise ValueError(f"unknown judge: {name}")
 
 
@@ -205,14 +212,20 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--judge", choices=JUDGES, default="lexical")
     parser.add_argument("--split", choices=SPLITS, default="all")
+    parser.add_argument(
+        "--threshold",
+        type=float,
+        default=None,
+        help="entailment threshold for NLI judges (default: tuned per model)",
+    )
     parser.add_argument("--cases", type=Path, default=DEFAULT_CASES)
     parser.add_argument("--misses", action="store_true", help="list non-matching cases")
     args = parser.parse_args(argv)
 
     try:
         cases = load_cases(args.cases)
-        judge = load_judge(args.judge)
-    except (OSError, ValueError, json.JSONDecodeError) as error:
+        judge = load_judge(args.judge, threshold=args.threshold)
+    except (OSError, ValueError, json.JSONDecodeError, RuntimeError) as error:
         print(f"evaluate.py: error: {error}", file=sys.stderr)
         return 2
 

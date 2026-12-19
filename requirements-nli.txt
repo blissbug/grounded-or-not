@@ -1,0 +1,4 @@
+# Optional dependencies for the NLI judge (python checker.py does not need these).
+# Tested with Python 3.11 on CPU.
+torch==2.2.0
+transformers==4.44.2
