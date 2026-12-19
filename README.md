@@ -76,6 +76,30 @@ For example, "Orders qualify for free standard shipping." against "Orders over
 $75 qualify for free standard shipping." now returns `unclear` instead of
 `supported`, because the passage's 75 is missing from the claim.
 
+## Challenge evaluation
+
+`eval_cases.json` has 10 claims across nine cases. I labelled each claim from
+the reference before running the checker. `tests/test_evaluation.py` records
+the baseline's actual verdicts, including mistakes. Expected labels are binary:
+`unsupported` means the reference does not justify the claim.
+
+| Case | Expected | Baseline | NLI | Note |
+|---|---|---|---|---|
+| Exact support | supported | supported | not run | Exact policy sentence. |
+| Paraphrase | supported | unsupported | not run | `delivery` differs from `shipping`; false rejection. |
+| Added detail | unsupported | unsupported | not run | Free pickup is absent. |
+| Changed number | unsupported | unsupported | not run | 60 differs from 30 days. |
+| Negation | unsupported | unsupported | not run | `can` reverses `cannot`. |
+| Missing condition | unsupported | supported | not run | Dropped `after one year`; **false support**. |
+| Mixed answer, claim 1 | supported | supported | not run | Checked separately. |
+| Mixed answer, claim 2 | unsupported | unsupported | not run | Negation reversal. |
+| Rule and exception | unsupported | unsupported | not run | Sale-item exception to the return rule. |
+| Dropped nonnumeric condition | unsupported | supported | not run | Dropped `when items are unused`; **false support**. |
+
+The baseline has **2 false supports out of 7 unsupported claims**. There is no
+NLI checker in the repository yet; its column is unrun. A later NLI checker
+should run these same cases before being chosen as the final checker.
+
 ## How a verdict is made
 
 ```mermaid
@@ -165,6 +189,8 @@ examples/supported_answer.txt
 examples/unsupported_answer.txt
 examples/mixed_answer.txt
 tests/test_checker.py      # unittest suite (python -m unittest)
+eval_cases.json            # human-labelled challenge cases
+tests/test_evaluation.py   # baseline results and false-support count
 ```
 
 All example text is invented for this exercise. The repository contains no
