@@ -6,8 +6,17 @@ Usage:
 
 Both documents are split into sentences. For every claim in the answer, the
 checker retrieves the single reference sentence with the most content-word
-overlap and then applies three conservative support rules: content coverage,
-number agreement, and negation polarity.
+overlap and then applies three conservative checks: content coverage, number
+agreement, and negation polarity.
+
+Each claim gets one of three verdicts:
+    supported    - every check passes and the passage has no number the claim
+                   leaves out. This means "passed lexical checks", not
+                   "entailment was proven".
+    unclear      - the wording matches, but the passage contains a number the
+                   claim omits, so the claim may have dropped a condition.
+    unsupported  - a check failed (changed number, polarity mismatch, missing
+                   wording, or no shared wording at all).
 
 Standard library only.
 """
@@ -23,6 +32,7 @@ from functools import lru_cache
 from pathlib import Path
 
 SUPPORTED = "supported"
+UNCLEAR = "unclear"
 UNSUPPORTED = "unsupported"
 
 # Function words that carry no factual content in policy-style prose.
@@ -48,9 +58,7 @@ NEGATION_CUES = frozenset(
 )
 
 # Sentence splitting protects these common abbreviations from false breaks.
-_ABBREVIATIONS = frozenset(
-    "mr mrs ms dr prof st vs etc e.g i.e a.m p.m u.s u.k no approx inc ltd co".split()
-)
+_ABBREVIATIONS = frozenset("a.m p.m etc e.g i.e vs dr no".split())
 
 _TOKEN = re.compile(r"\d+(?:\.\d+)?|[a-z]+|%")
 _SENTENCE_END = re.compile(r"[.!?]+")
@@ -58,30 +66,10 @@ _ABBREVIATION_AT_END = re.compile(r"([A-Za-z]+(?:\.[A-Za-z]+)*)\.$")
 _LIST_MARKER = re.compile(r"^(?:[-*\u2022]|\d+[.)]|#+)\s*")
 _CLOSERS = "\"')]}\u201d\u2019"
 
-_CONTRACTION_MAP = {
-    "cannot": "can not",
-    "can't": "can not",
-    "won't": "will not",
-    "shan't": "shall not",
-    "don't": "do not",
-    "doesn't": "does not",
-    "didn't": "did not",
-    "isn't": "is not",
-    "aren't": "are not",
-    "wasn't": "was not",
-    "weren't": "were not",
-    "shouldn't": "should not",
-    "couldn't": "could not",
-    "wouldn't": "would not",
-    "hasn't": "has not",
-    "haven't": "have not",
-    "hadn't": "had not",
-}
-_CONTRACTION_RE = re.compile(
-    r"\b(?:cannot|can't|won't|shan't|don't|doesn't|didn't|isn't|aren't|"
-    r"wasn't|weren't|shouldn't|couldn't|wouldn't|hasn't|haven't|hadn't)\b",
-    re.IGNORECASE,
-)
+# Three n't forms are irregular; every other n't form splits as word + "n't".
+_IRREGULAR_CONTRACTIONS = re.compile(r"\b(?:cannot|can't|won't)\b", re.IGNORECASE)
+_IRREGULAR_MAP = {"cannot": "can not", "can't": "can not", "won't": "will not"}
+_NEGATED_CONTRACTION = re.compile(r"\b([a-z]+)n't\b", re.IGNORECASE)
 _AUX_CONTRACTIONS = (
     (re.compile(r"\b(\w+)'re\b", re.IGNORECASE), r"\1 are"),
     (re.compile(r"\b(\w+)'ve\b", re.IGNORECASE), r"\1 have"),
@@ -95,9 +83,10 @@ _AUX_CONTRACTIONS = (
 def _normalize(text: str) -> str:
     """Normalize typography and contractions before tokenization."""
     text = text.replace("\u2019", "'").replace("\u2018", "'")
-    text = _CONTRACTION_RE.sub(
-        lambda match: _CONTRACTION_MAP[match.group(0).lower()], text
+    text = _IRREGULAR_CONTRACTIONS.sub(
+        lambda match: _IRREGULAR_MAP[match.group(0).lower()], text
     )
+    text = _NEGATED_CONTRACTION.sub(r"\1 not", text)
     for pattern, replacement in _AUX_CONTRACTIONS:
         text = pattern.sub(replacement, text)
     return text.lower()
@@ -144,32 +133,18 @@ def split_sentences(text: str) -> list[str]:
 
 @lru_cache(maxsize=None)
 def _stems(token: str) -> frozenset[str]:
-    """Possible base forms of a token, using deliberately small suffix rules."""
+    """Possible base forms of a token, using four small suffix rules."""
     if not token.isalpha() or len(token) <= 3:
         return frozenset((token,))
     forms = {token}
     if token.endswith("ies") and len(token) > 4:
         forms.add(token[:-3] + "y")
-    if (
-        token.endswith("es")
-        and len(token) > 4
-        and token[:-2].endswith(("s", "x", "z", "ch", "sh"))
-    ):
+    elif token.endswith("s") and not token.endswith(("ss", "us", "is")):
+        forms.add(token[:-1])
+    if token.endswith("ed"):
         forms.add(token[:-2])
-    if token.endswith("s") and len(token) > 3 and not token.endswith(("ss", "us", "is")):
-        forms.add(token[:-1])
-    if token.endswith("ed") and len(token) > 3:
-        base = token[:-2]
-        forms.add(base)
-        forms.add(token[:-1])
-        if len(base) > 3 and base[-1] == base[-2]:
-            forms.add(base[:-1])
     if token.endswith("ing") and len(token) > 5:
-        base = token[:-3]
-        forms.add(base)
-        forms.add(base + "e")
-        if len(base) > 3 and base[-1] == base[-2]:
-            forms.add(base[:-1])
+        forms.add(token[:-3])
     return frozenset(forms)
 
 
@@ -211,6 +186,11 @@ def _format_words(words: Sequence[str]) -> str:
     return ", ".join(f"'{word}'" for word in words)
 
 
+def _format_numbers(numbers: Sequence[str]) -> str:
+    label = "the number" if len(numbers) == 1 else "the numbers"
+    return f"{label} " + ", ".join(numbers)
+
+
 def retrieve_passage(claim: str, reference_sentences: Sequence[str]) -> str | None:
     """Return the reference sentence with the most content-word overlap.
 
@@ -234,7 +214,7 @@ def retrieve_passage(claim: str, reference_sentences: Sequence[str]) -> str | No
 
 
 def check_support(claim: str, evidence: str) -> tuple[str, str]:
-    """Decide whether one reference sentence supports a claim."""
+    """Judge a claim against one reference sentence: supported, unclear, or unsupported."""
     claim_terms = content_tokens(claim)
     evidence_terms = content_tokens(evidence)
     evidence_stems = _stem_union(evidence_terms)
@@ -276,9 +256,23 @@ def check_support(claim: str, evidence: str) -> tuple[str, str]:
 
     if issues:
         return UNSUPPORTED, "Not supported: " + "; ".join(issues) + "."
+
+    # The claim may have dropped a numeric condition or range bound that the
+    # passage states; the lexical rules cannot tell, so flag it for review.
+    extra_numbers = _unique(
+        number for number in evidence_numbers if number not in claim_numbers
+    )
+    if extra_numbers:
+        return UNCLEAR, (
+            "Unclear: the claim's wording matches this passage, but the passage "
+            f"also gives {_format_numbers(extra_numbers)} that the claim leaves "
+            "out, so the claim may have dropped a condition or bound."
+        )
+
     return (
         SUPPORTED,
-        "The claim's content words, numbers, and negation all match this passage.",
+        "Passed lexical checks: every claim word, number, and negation matches "
+        "this passage (not a proof of entailment).",
     )
 
 
@@ -328,7 +322,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="checker.py",
         description=(
-            "Report which claims in an answer are supported by a reference document."
+            "Report which claims in an answer are supported, unclear, or "
+            "unsupported given a reference document."
         ),
     )
     parser.add_argument("reference", help="path to the reference document")

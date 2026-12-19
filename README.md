@@ -1,8 +1,9 @@
 # Grounded or not
 
-A small, deterministic checker for the "Grounded or not" take-home: give it a
-reference policy document and an AI answer, and it reports which parts of the
-answer the reference supports and which it does not.
+A small deterministic checker for the "Grounded or not" take-home. Give it a
+reference document and an AI answer; it splits the answer into claims and
+reports, for each claim, whether one reference passage passes its lexical
+checks, looks unclear, or does not support it.
 
 Standard library only. No API keys, model downloads, or network access.
 
@@ -13,18 +14,30 @@ python checker.py examples/policy.txt examples/mixed_answer.txt
 python -m unittest
 ```
 
-The CLI takes two file paths, prints a JSON array with one object per claim in
-the answer, and exits `0` even when claims are unsupported. A missing or
-unreadable file exits `2` with the error on stderr. Tested with Python 3.11.
+The CLI takes two file paths, prints a JSON array with one object per claim,
+and exits `0` even when claims are unsupported. A missing or unreadable file
+exits `2` with the error on stderr. Tested with Python 3.11.
 
-Each result has exactly four fields:
+## Verdicts: what `supported` means
+
+**`supported` means the claim passed the lexical checks against one passage.
+It is not a proof of entailment.** The passage is not checked by a model, and
+a claim that drops a non-numeric condition can still pass.
+
+| Verdict | Meaning |
+|---|---|
+| `supported` | Every content word and number in the claim appears in the cited passage, negation polarity matches, and the passage has no number the claim leaves out. |
+| `unclear` | The wording matches, but the passage contains a number the claim omits. The claim may have dropped a condition, threshold, or range bound; a human should check. |
+| `unsupported` | A check failed: changed or missing number, polarity mismatch, content word absent from the passage, no shared wording with any reference sentence, or no checkable words. |
+
+Each result has four fields:
 
 | Field | Meaning |
 |---|---|
 | `claim` | One sentence from the answer. |
-| `verdict` | `"supported"` or `"unsupported"`. There is no third "uncertain" verdict: anything the rules cannot verify is `unsupported`. |
+| `verdict` | `"supported"`, `"unclear"`, or `"unsupported"`. |
 | `evidence` | The single reference sentence the verdict was based on, or `null` when no reference sentence shares a content word with the claim. |
-| `explanation` | Why that sentence does or does not support the claim. |
+| `explanation` | Why that sentence did or did not pass. |
 
 First two records from the mixed example:
 
@@ -34,7 +47,7 @@ First two records from the mixed example:
     "claim": "Returns are accepted within 30 days of delivery.",
     "verdict": "supported",
     "evidence": "Returns are accepted within 30 days of delivery.",
-    "explanation": "The claim's content words, numbers, and negation all match this passage."
+    "explanation": "Passed lexical checks: every claim word, number, and negation matches this passage (not a proof of entailment)."
   },
   {
     "claim": "Sale items are eligible for return.",
@@ -50,16 +63,18 @@ list of dictionaries.
 
 ## Example cases
 
-All three answers are checked against `examples/policy.txt` (an invented Acme
-Outlet return policy, eleven sentences plus a heading).
+All three answers are checked against `examples/policy.txt`, an invented Acme
+Outlet return policy (eleven sentences plus a heading).
 
 | File | What it shows | Expected result |
 |---|---|---|
-| `examples/supported_answer.txt` | Quotes the policy faithfully, including one shortened but still true claim. | 6 of 6 supported |
+| `examples/supported_answer.txt` | Quotes the policy faithfully, including one shortened but still complete claim. | 6 of 6 supported |
 | `examples/unsupported_answer.txt` | Four confident errors: `after` instead of `within`, 10 days instead of 5, dropped `not`, and gift cards turned from "never expire" into "expire one year after purchase". | 0 of 4 supported |
 | `examples/mixed_answer.txt` | Three faithful claims plus a negation flip ("Sale items are eligible for return") and a changed threshold (over $50 instead of over $75). | 3 supported, 2 unsupported |
 
-The tests assert every verdict in all three files, not just the counts.
+For example, "Orders qualify for free standard shipping." against "Orders over
+$75 qualify for free standard shipping." now returns `unclear` instead of
+`supported`, because the passage's 75 is missing from the claim.
 
 ## How a verdict is made
 
@@ -74,104 +89,72 @@ flowchart LR
     SUP --> OUT["JSON records"]
 ```
 
-1. **Split** both documents into sentences at `.`, `!`, and `?`, without
-   breaking decimals (`$12.99`), times (`9 a.m.`, `5 p.m.`), common
-   abbreviations (`e.g.`, `Dr.`, `etc.`), or bullet markers.
-2. **Retrieve the passage.** For each claim, pick the single reference sentence
-   with the most content words in common with it (ties prefer the shorter, then
-   the earlier sentence). Content words are all tokens except a short list of
-   function words. Relation words such as `within`, `after`, `over`, `before`,
-   `and`, and `or` are deliberately kept, as are numbers and negation words.
-   If no sentence shares any content word, `evidence` is `null` and the claim
-   is `unsupported`.
-3. **Check support.** The claim is `supported` only if all three rules pass
-   against that one sentence:
-   - **Content coverage:** every content word in the claim appears in the
-     sentence. Matching is case-insensitive and tolerates plurals and common
-     `-ed` / `-ing` endings (`returns`/`return`, `returned`/`return`,
-     `delivery`/`deliveries`).
-   - **Numbers:** every number in the claim appears unchanged in the sentence.
-   - **Negation:** the claim and the sentence are either both negated or both
-     affirmative. Contractions are expanded first (`can't` → `can not`,
-     `cannot` → `can not`).
+1. **Split** both documents at `.`, `!`, and `?`, without breaking decimals
+   (`$12.99`), times (`9 a.m.`), a short list of abbreviations (`e.g.`, `Dr.`,
+   `etc.`), or bullet markers. Lines are split independently.
+2. **Retrieve the passage.** Pick the single reference sentence with the most
+   content words in common with the claim (ties prefer the shorter, then the
+   earlier sentence). Content words are all tokens except a short list of
+   function words; relation words (`within`, `after`, `over`, `and`, `or`),
+   numbers, and negation words are kept. No shared word means `evidence: null`
+   and `unsupported`.
+3. **Check the claim** against that sentence, in order:
+   - every number in the claim must appear in the sentence;
+   - the claim and the sentence must both be negated or both affirmative
+     (contractions such as `can't` are expanded first);
+   - every remaining content word in the claim must appear in the sentence,
+     tolerating plurals and `-ed` / `-ing` endings;
+   - if anything above fails → `unsupported`;
+   - if the sentence has a number the claim leaves out → `unclear`;
+   - otherwise → `supported`.
 
-In one sentence: *a claim is supported only if the single closest reference
-sentence contains all of its non-stopword wording, all of its numbers, and the
-same negation polarity.* A claim with no checkable words left (for example
-`"Not."` or `"30"`) is `unsupported`.
+That is the whole rule. A claim with no checkable words left (`"Not."`,
+`"30"`, `"It is what it is."`) is `unsupported`.
 
 ## Design decision: retrieval and checking are separate
 
-Passage retrieval (`retrieve_passage`) and support checking (`check_support`)
-are separate functions. Retrieval answers "which passage is this claim about?"
-and support checking answers "does that passage entail this claim?". The CLI
-and the JSON shape only talk to `check_answer`, so a trained NLI model could
-replace `check_support` later without changing the interface, the output
-format, or the tests for sentence splitting and example verdicts.
+`retrieve_passage` answers "which passage is this claim about?";
+`check_support` answers "does that passage pass this claim?". The CLI and the
+JSON shape only talk to `check_answer`, so an NLI judge can replace
+`check_support` without touching retrieval, splitting, or the output format.
 
 ## Where it gets wrong
 
-The checker is intentionally conservative, so its errors lean toward rejecting
-true claims. Both directions are pinned down by tests in
-`tests/test_checker.py::KnownLimitationTests`.
+**False positives (unsupported claims that pass, reported `supported`):**
+
+- **Non-numeric dropped conditions.** "Contact customer support between 9 a.m.
+  and 5 p.m." passes against the policy sentence that adds "on weekdays". The
+  `unclear` rule only looks for omitted numbers.
+- **Negation scope.** Only the presence of a negation cue is compared, not what
+  it negates. "Items in their original packaging cannot be returned." passes
+  against "Items **not** in their original packaging cannot be returned.", and
+  "Gift cards are not refundable, so they expire." passes against "Gift cards
+  are not refundable, but they never expire."
+- **Word order and relations.** Content words are compared as a bag, so a
+  claim that swaps who does what to whom can pass.
 
 **False negatives (true claims reported `unsupported`):**
 
-- **Paraphrase and synonyms.** `"Standard delivery takes 3 to 5 business
-  days."` is rejected because the policy says "Standard shipping takes 3 to 5
-  business days." (`delivery` is not in the passage).
-- **Multi-part claims.** A sentence that joins facts from two reference
-  sentences, such as "Returns are accepted within 30 days of delivery and
-  shipping costs are not refunded.", is rejected because only one evidence
-  sentence is retrieved and it cannot contain every content word. This is the
-  sentence-splitting risk identified before the build: splitting by sentence
-  keeps claims atomic, but a compound sentence is still one claim.
-- **Morphology beyond the small suffix rules**, spelled-out numbers where the
-  policy uses digits ("five business days" vs "5 business days"), implied or
-  computed facts, and restructured wording.
+- **Synonyms and paraphrase.** "Standard delivery takes 3 to 5 business days."
+  is rejected because the policy says "Standard shipping…".
+- **Multi-part claims.** A sentence joining facts from two reference sentences
+  is rejected because only one evidence sentence is retrieved.
+- **Morphology and number words** beyond the simple suffix rules, spelled-out
+  numbers where the policy uses digits, and implied facts.
 
-**False positives (unsupported claims reported `supported`):**
-
-- **Dropped conditions and qualifiers.** Some of these are caught by the word
-  rules, but not the ones that only remove words. The policy says "Orders over
-  $75 qualify for free standard shipping."; the claim "Orders qualify for free
-  standard shipping." is approved because every one of its content words
-  appears in the sentence. In the same way, "within 5 business days" is
-  accepted for "within 3 to 5 business days", and "30 days" for "30 business
-  days".
-- **Negation scope.** Only the presence of a negation cue is compared, not
-  what it applies to. A claim can land in the right polarity by matching a
-  negation attached to something else.
-- **Word order and relations.** Content words are compared as a bag, so a
-  claim that swaps who does what to whom can still pass when every word is
-  present.
+**`unclear` is deliberately conservative.** It also fires when the claim drops
+an unrelated numeric clause, such as "Express shipping is available for
+$12.99." omitting the 1–2 day duration. Treat it as "a human should look".
 
 **Evidence can be the wrong sentence even when the verdict is right.**
-Retrieval picks one sentence by word overlap. For a claim that conflicts with
-an exception stated in a different sentence, the closest sentence may be the
-general rule, so `explanation` describes a missing word or number from that
-rule rather than the real exception. The verdict is still `unsupported`, but
-read `evidence` before trusting the explanation's wording.
-
-**Sentence splitting.** Lines are processed independently, so hard-wrapped
-prose is split at line breaks. `etc.` in the middle of a sentence never ends
-the sentence, which also means a sentence genuinely ending in `etc.` is merged
-with the next one. Headings without closing punctuation become one "sentence"
-of their own.
+Retrieval picks one sentence by word overlap, so a claim that conflicts with an
+exception may retrieve the general rule and explain a missing word from it.
 
 ## If I had more time
 
-Replace the lexical support check with a small natural-language-inference
-model (for example a cross-encoder fine-tuned on MNLI/SNLI) behind the existing
-`check_support(claim, evidence)` boundary, keeping retrieval as the first stage.
-That would fix synonym paraphrase and dropped-condition errors at once, at the
-cost of a model dependency and a confidence threshold that needs calibrating
-on a labelled set of paraphrase positives and near-miss negatives. The second
-improvement would be splitting compound claims into clauses and letting each
-clause cite its own evidence sentence, which addresses the multi-part false
-negative without loosening the single-sentence support rule for atomic claims.
-Optional extras such as flagging required facts the answer omitted would sit on
-top of the same result list.
+Add an optional NLI judge behind `check_support(claim, evidence)` with the
+number and negation checks kept as deterministic guards, and split compound
+claims so each clause can cite its own evidence sentence.
 
 ## Repository layout
 

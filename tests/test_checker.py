@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -58,6 +59,12 @@ class TokenizationTests(unittest.TestCase):
         self.assertEqual(
             checker.tokenize("Don't return $12.99 items at 9 a.m."),
             ["do", "not", "return", "12.99", "items", "at", "9", "a", "m"],
+        )
+
+    def test_expands_regular_negated_contractions(self) -> None:
+        self.assertEqual(
+            checker.tokenize("It doesn't ship and mustn't fail."),
+            ["it", "does", "not", "ship", "and", "must", "not", "fail"],
         )
 
     def test_matches_plural_and_verb_forms(self) -> None:
@@ -134,6 +141,56 @@ class SupportRuleTests(unittest.TestCase):
                 self.assertIsNone(result["evidence"])
                 self.assertIn("no checkable content words", result["explanation"])
 
+    def test_dropped_numeric_condition_is_unclear(self) -> None:
+        reference = "Orders over $75 qualify for free standard shipping."
+        result = checker.check_claim(
+            "Orders qualify for free standard shipping.", [reference]
+        )
+        self.assertEqual(result["verdict"], "unclear")
+        self.assertEqual(result["evidence"], reference)
+        self.assertIn("75", result["explanation"])
+        self.assertIn("leaves out", result["explanation"])
+
+    def test_dropped_range_bound_is_unclear(self) -> None:
+        cases = [
+            (
+                "Standard shipping takes 3 business days.",
+                "Standard shipping takes 3 to 5 business days.",
+                "5",
+            ),
+            (
+                "Standard shipping takes 5 business days.",
+                "Standard shipping takes 3 to 5 business days.",
+                "3",
+            ),
+            (
+                "Refunds are processed within 5 business days.",
+                "Refunds are processed within 3 to 5 business days.",
+                "3",
+            ),
+        ]
+        for claim, reference, omitted in cases:
+            with self.subTest(claim=claim):
+                result = checker.check_claim(claim, [reference])
+                self.assertEqual(result["verdict"], "unclear")
+                self.assertEqual(result["evidence"], reference)
+                self.assertIn(omitted, result["explanation"])
+
+    def test_omitted_unrelated_number_is_conservatively_unclear(self) -> None:
+        reference = (
+            "Express shipping is available for $12.99 and takes 1 to 2 business days."
+        )
+        result = checker.check_claim("Express shipping is available for $12.99.", [reference])
+        self.assertEqual(result["verdict"], "unclear")
+        self.assertIn("leaves out", result["explanation"])
+
+    def test_supported_means_passed_lexical_checks_only(self) -> None:
+        reference = "Orders over $75 qualify for free standard shipping."
+        result = checker.check_claim(reference, [reference])
+        self.assertEqual(result["verdict"], "supported")
+        self.assertIn("Passed lexical checks", result["explanation"])
+        self.assertIn("not a proof of entailment", result["explanation"])
+
     def test_retrieval_prefers_the_most_relevant_sentence(self) -> None:
         reference = [
             "Shipping costs are not refunded.",
@@ -168,10 +225,35 @@ class KnownLimitationTests(unittest.TestCase):
         self.assertIn(result["evidence"], reference)
         self.assertIn("shipping", result["explanation"])
 
-    def test_dropped_condition_is_a_known_false_positive(self) -> None:
-        reference = "Orders over $75 qualify for free standard shipping."
+    def test_negation_scope_is_a_known_false_positive(self) -> None:
+        # The reference negates "in their original packaging"; the claim keeps
+        # "cannot be returned" but drops that negation. Polarity alone cannot
+        # see where "not" attaches, so the claim passes.
+        reference = "Items not in their original packaging cannot be returned."
         result = checker.check_claim(
-            "Orders qualify for free standard shipping.", [reference]
+            "Items in their original packaging cannot be returned.", [reference]
+        )
+        self.assertEqual(result["verdict"], "supported")
+
+    def test_negation_scope_across_clauses_is_a_known_false_positive(self) -> None:
+        # "never" attaches to "expire" in the reference; the claim reuses the
+        # "not" from the other clause and says the cards do expire.
+        reference = "Gift cards are not refundable, but they never expire."
+        result = checker.check_claim(
+            "Gift cards are not refundable, so they expire.", [reference]
+        )
+        self.assertEqual(result["verdict"], "supported")
+
+    def test_non_numeric_dropped_condition_is_a_known_false_positive(self) -> None:
+        # The unclear rule only catches omitted numbers, not omitted wording
+        # such as "on weekdays".
+        reference = (
+            "To start a return, contact customer support between 9 a.m. and "
+            "5 p.m. on weekdays."
+        )
+        result = checker.check_claim(
+            "To start a return, contact customer support between 9 a.m. and 5 p.m.",
+            [reference],
         )
         self.assertEqual(result["verdict"], "supported")
 
@@ -247,6 +329,22 @@ class CliTests(unittest.TestCase):
         )
         self.assertEqual(results[0]["verdict"], "supported")
         self.assertEqual(results[1]["verdict"], "unsupported")
+
+    def test_cli_can_report_unclear(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            reference = Path(directory) / "reference.txt"
+            answer = Path(directory) / "answer.txt"
+            reference.write_text(
+                "Orders over $75 qualify for free standard shipping.",
+                encoding="utf-8",
+            )
+            answer.write_text(
+                "Orders qualify for free standard shipping.", encoding="utf-8"
+            )
+            completed = self.run_cli(str(reference), str(answer))
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        results = json.loads(completed.stdout)
+        self.assertEqual(results[0]["verdict"], "unclear")
 
     def test_cli_reports_missing_file(self) -> None:
         completed = self.run_cli(
