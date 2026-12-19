@@ -27,13 +27,18 @@ import argparse
 import json
 import re
 import sys
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from functools import lru_cache
 from pathlib import Path
 
 SUPPORTED = "supported"
 UNCLEAR = "unclear"
 UNSUPPORTED = "unsupported"
+
+# A judge inspects one (claim, evidence sentence) pair and returns a verdict
+# and explanation. The default is the lexical check_support; an NLI judge can
+# be passed instead without changing retrieval or the result format.
+Judge = Callable[[str, str], tuple[str, str]]
 
 # Function words that carry no factual content in policy-style prose.
 # Numbers, negation cues, and relation words (within/after/over/...) are
@@ -213,11 +218,14 @@ def retrieve_passage(claim: str, reference_sentences: Sequence[str]) -> str | No
     return best_sentence if best_score[0] > 0 else None
 
 
-def check_support(claim: str, evidence: str) -> tuple[str, str]:
-    """Judge a claim against one reference sentence: supported, unclear, or unsupported."""
+def hard_guard_issues(claim: str, evidence: str) -> list[str]:
+    """Apply the deterministic checks that every judge must respect.
+
+    Numbers must appear unchanged and negation polarity must match. Any issue
+    returned here makes the claim unsupported regardless of the judge used.
+    """
     claim_terms = content_tokens(claim)
     evidence_terms = content_tokens(evidence)
-    evidence_stems = _stem_union(evidence_terms)
     issues: list[str] = []
 
     # Numbers are never stopwords: a changed quantity is not a paraphrase.
@@ -243,6 +251,16 @@ def check_support(claim: str, evidence: str) -> tuple[str, str]:
         else:
             issues.append("the passage is negated but the claim is not")
 
+    return issues
+
+
+def check_support(claim: str, evidence: str) -> tuple[str, str]:
+    """Lexical judge: supported, unclear, or unsupported against one sentence."""
+    claim_terms = content_tokens(claim)
+    evidence_terms = content_tokens(evidence)
+    evidence_stems = _stem_union(evidence_terms)
+    issues = hard_guard_issues(claim, evidence)
+
     # Every remaining content word in the claim must appear in the passage.
     missing = [
         term
@@ -259,6 +277,8 @@ def check_support(claim: str, evidence: str) -> tuple[str, str]:
 
     # The claim may have dropped a numeric condition or range bound that the
     # passage states; the lexical rules cannot tell, so flag it for review.
+    claim_numbers = _unique(token for token in claim_terms if _is_number(token))
+    evidence_numbers = [token for token in evidence_terms if _is_number(token)]
     extra_numbers = _unique(
         number for number in evidence_numbers if number not in claim_numbers
     )
@@ -276,8 +296,12 @@ def check_support(claim: str, evidence: str) -> tuple[str, str]:
     )
 
 
-def check_claim(claim: str, reference_sentences: Sequence[str]) -> dict[str, object]:
-    """Return one result record for a single claim."""
+def check_claim(
+    claim: str,
+    reference_sentences: Sequence[str],
+    judge: Judge = check_support,
+) -> dict[str, object]:
+    """Return one result record for a single claim, judged against its best passage."""
     claim = claim.strip()
     claim_terms = content_tokens(claim)
     checkable = [
@@ -298,7 +322,7 @@ def check_claim(claim: str, reference_sentences: Sequence[str]) -> dict[str, obj
             "evidence": None,
             "explanation": "No reference sentence shares any content word with this claim.",
         }
-    verdict, explanation = check_support(claim, evidence)
+    verdict, explanation = judge(claim, evidence)
     return {
         "claim": claim,
         "verdict": verdict,
@@ -307,11 +331,15 @@ def check_claim(claim: str, reference_sentences: Sequence[str]) -> dict[str, obj
     }
 
 
-def check_answer(reference: str, answer: str) -> list[dict[str, object]]:
+def check_answer(
+    reference: str,
+    answer: str,
+    judge: Judge = check_support,
+) -> list[dict[str, object]]:
     """Check every claim in an answer against a reference document."""
     reference_sentences = split_sentences(reference)
     claims = split_sentences(answer)
-    return [check_claim(claim, reference_sentences) for claim in claims]
+    return [check_claim(claim, reference_sentences, judge) for claim in claims]
 
 
 def _read_text(path: str) -> str:

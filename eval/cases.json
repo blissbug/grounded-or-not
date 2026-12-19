@@ -1,0 +1,522 @@
+[
+  {
+    "id": "dc01",
+    "category": "dropped_condition",
+    "split": "tune",
+    "reference": "Orders over $75 qualify for free standard shipping.",
+    "claim": "Orders qualify for free standard shipping.",
+    "expected": "unsupported"
+  },
+  {
+    "id": "dc02",
+    "category": "dropped_condition",
+    "split": "heldout",
+    "reference": "Repairs are covered after one year of ownership.",
+    "claim": "Repairs are covered.",
+    "expected": "unsupported"
+  },
+  {
+    "id": "dc03",
+    "category": "dropped_condition",
+    "split": "tune",
+    "reference": "Returns are accepted within 30 days of delivery when items are unused.",
+    "claim": "Returns are accepted within 30 days of delivery.",
+    "expected": "unsupported"
+  },
+  {
+    "id": "dc04",
+    "category": "dropped_condition",
+    "split": "heldout",
+    "reference": "To start a return, contact customer support between 9 a.m. and 5 p.m. on weekdays.",
+    "claim": "To start a return, contact customer support between 9 a.m. and 5 p.m.",
+    "expected": "unsupported"
+  },
+  {
+    "id": "dc05",
+    "category": "dropped_condition",
+    "split": "tune",
+    "reference": "Exchanges are allowed only with a receipt.",
+    "claim": "Exchanges are allowed.",
+    "expected": "unsupported"
+  },
+  {
+    "id": "dc06",
+    "category": "dropped_condition",
+    "split": "heldout",
+    "reference": "Express shipping is free for orders over $100.",
+    "claim": "Express shipping is free.",
+    "expected": "unsupported"
+  },
+  {
+    "id": "dc07",
+    "category": "dropped_condition",
+    "split": "tune",
+    "reference": "Standard shipping takes 3 to 5 business days.",
+    "claim": "Standard shipping takes 3 business days.",
+    "expected": "unsupported"
+  },
+  {
+    "id": "dc08",
+    "category": "dropped_condition",
+    "split": "heldout",
+    "reference": "Free shipping applies to orders over $50.",
+    "claim": "Free shipping applies to orders.",
+    "expected": "unsupported"
+  },
+  {
+    "id": "ns01",
+    "category": "negation_scope",
+    "split": "tune",
+    "reference": "Items not in their original packaging cannot be returned.",
+    "claim": "Items in their original packaging cannot be returned.",
+    "expected": "unsupported"
+  },
+  {
+    "id": "ns02",
+    "category": "negation_scope",
+    "split": "heldout",
+    "reference": "Gift cards are not refundable, but they never expire.",
+    "claim": "Gift cards are not refundable, so they expire.",
+    "expected": "unsupported"
+  },
+  {
+    "id": "ns03",
+    "category": "negation_scope",
+    "split": "tune",
+    "reference": "Returns without a receipt are not accepted.",
+    "claim": "Returns with a receipt are not accepted.",
+    "expected": "unsupported"
+  },
+  {
+    "id": "ns04",
+    "category": "negation_scope",
+    "split": "heldout",
+    "reference": "Items not in their original packaging can be returned.",
+    "claim": "Items not in their original packaging cannot be returned.",
+    "expected": "unsupported"
+  },
+  {
+    "id": "ns05",
+    "category": "negation_scope",
+    "split": "tune",
+    "reference": "Orders not placed online cannot be cancelled.",
+    "claim": "Orders placed online cannot be cancelled.",
+    "expected": "unsupported"
+  },
+  {
+    "id": "ns06",
+    "category": "negation_scope",
+    "split": "heldout",
+    "reference": "Gift cards are never refundable and are not replaceable.",
+    "claim": "Gift cards are never refundable and are replaceable.",
+    "expected": "unsupported"
+  },
+  {
+    "id": "lit01",
+    "category": "literal_supported",
+    "split": "tune",
+    "reference": "Returns are accepted within 30 days of delivery.",
+    "claim": "Returns are accepted within 30 days of delivery.",
+    "expected": "supported"
+  },
+  {
+    "id": "lit02",
+    "category": "literal_supported",
+    "split": "heldout",
+    "reference": "Standard shipping takes 3 to 5 business days.",
+    "claim": "Standard shipping takes 3 to 5 business days.",
+    "expected": "supported"
+  },
+  {
+    "id": "lit03",
+    "category": "literal_supported",
+    "split": "tune",
+    "reference": "Orders over $75 qualify for free standard shipping.",
+    "claim": "Orders over $75 qualify for free standard shipping.",
+    "expected": "supported"
+  },
+  {
+    "id": "lit04",
+    "category": "literal_supported",
+    "split": "heldout",
+    "reference": "Gift cards are not refundable, but they never expire.",
+    "claim": "Gift cards are not refundable, but they never expire.",
+    "expected": "supported"
+  },
+  {
+    "id": "lit05",
+    "category": "literal_supported",
+    "split": "tune",
+    "reference": "Refunds are issued within 3 to 5 business days after we receive the item.",
+    "claim": "Refunds are issued within 3 to 5 business days after we receive the item.",
+    "expected": "supported"
+  },
+  {
+    "id": "par01",
+    "category": "paraphrase_supported",
+    "split": "tune",
+    "reference": "Standard shipping takes 3 to 5 business days.",
+    "claim": "Standard delivery takes 3 to 5 business days.",
+    "expected": "supported"
+  },
+  {
+    "id": "par02",
+    "category": "paraphrase_supported",
+    "split": "heldout",
+    "reference": "Returns are accepted within 30 days of delivery.",
+    "claim": "You can return items within 30 days of delivery.",
+    "expected": "supported"
+  },
+  {
+    "id": "par03",
+    "category": "paraphrase_supported",
+    "split": "tune",
+    "reference": "Orders over $75 qualify for free standard shipping.",
+    "claim": "Free standard shipping is available on orders over $75.",
+    "expected": "supported"
+  },
+  {
+    "id": "par04",
+    "category": "paraphrase_supported",
+    "split": "heldout",
+    "reference": "Refunds are issued within 3 to 5 business days.",
+    "claim": "Refunds are processed within 3 to 5 business days.",
+    "expected": "supported"
+  },
+  {
+    "id": "par05",
+    "category": "paraphrase_supported",
+    "split": "tune",
+    "reference": "Gift cards are not refundable, but they never expire.",
+    "claim": "Gift cards do not expire and cannot be refunded.",
+    "expected": "supported"
+  },
+  {
+    "id": "par06",
+    "category": "paraphrase_supported",
+    "split": "heldout",
+    "reference": "Sale items are final sale and are not eligible for return.",
+    "claim": "You cannot return sale items.",
+    "expected": "supported"
+  },
+  {
+    "id": "num01",
+    "category": "number",
+    "split": "tune",
+    "reference": "Returns are accepted within 30 days of delivery.",
+    "claim": "Returns are accepted within 60 days of delivery.",
+    "expected": "unsupported"
+  },
+  {
+    "id": "num02",
+    "category": "number",
+    "split": "heldout",
+    "reference": "Orders over $75 qualify for free standard shipping.",
+    "claim": "Orders over $70 qualify for free standard shipping.",
+    "expected": "unsupported"
+  },
+  {
+    "id": "num03",
+    "category": "number",
+    "split": "tune",
+    "reference": "Express shipping costs $12.99.",
+    "claim": "Express shipping costs $13.",
+    "expected": "unsupported"
+  },
+  {
+    "id": "num04",
+    "category": "number",
+    "split": "heldout",
+    "reference": "Orders over $75 qualify for free standard shipping.",
+    "claim": "An order of $80 qualifies for free standard shipping.",
+    "expected": "supported"
+  },
+  {
+    "id": "num05",
+    "category": "number",
+    "split": "tune",
+    "reference": "Standard shipping takes 3 to 5 business days.",
+    "claim": "Standard shipping takes no more than 5 business days.",
+    "expected": "supported"
+  },
+  {
+    "id": "num06",
+    "category": "number",
+    "split": "heldout",
+    "reference": "Express shipping costs $12.99 and takes 1 to 2 business days.",
+    "claim": "Express shipping costs $12.99.",
+    "expected": "supported"
+  },
+  {
+    "id": "num07",
+    "category": "number",
+    "split": "tune",
+    "reference": "Returns are accepted within 30 days of delivery.",
+    "claim": "Returns are accepted within thirty days of delivery.",
+    "expected": "supported"
+  },
+  {
+    "id": "np01",
+    "category": "negation_polarity",
+    "split": "tune",
+    "reference": "Gift cards cannot be returned.",
+    "claim": "Gift cards can be returned.",
+    "expected": "unsupported"
+  },
+  {
+    "id": "np02",
+    "category": "negation_polarity",
+    "split": "heldout",
+    "reference": "Shipping costs are not refunded.",
+    "claim": "Shipping costs are refunded.",
+    "expected": "unsupported"
+  },
+  {
+    "id": "np03",
+    "category": "negation_polarity",
+    "split": "tune",
+    "reference": "Sale items are final sale and are not eligible for return.",
+    "claim": "Sale items are eligible for return.",
+    "expected": "unsupported"
+  },
+  {
+    "id": "np04",
+    "category": "negation_polarity",
+    "split": "heldout",
+    "reference": "Returns without a receipt are not accepted.",
+    "claim": "Returns without a receipt are accepted.",
+    "expected": "unsupported"
+  },
+  {
+    "id": "qnt01",
+    "category": "quantifier",
+    "split": "tune",
+    "reference": "Some orders qualify for free shipping.",
+    "claim": "All orders qualify for free shipping.",
+    "expected": "unsupported"
+  },
+  {
+    "id": "qnt02",
+    "category": "quantifier",
+    "split": "heldout",
+    "reference": "Returns are accepted within 30 days of delivery.",
+    "claim": "Returns are never accepted within 30 days of delivery.",
+    "expected": "unsupported"
+  },
+  {
+    "id": "qnt03",
+    "category": "quantifier",
+    "split": "tune",
+    "reference": "Gift cards cannot be returned.",
+    "claim": "Only gift cards cannot be returned.",
+    "expected": "unsupported"
+  },
+  {
+    "id": "qnt04",
+    "category": "quantifier",
+    "split": "heldout",
+    "reference": "Free returns are available for orders over $75.",
+    "claim": "All orders qualify for free returns.",
+    "expected": "unsupported"
+  },
+  {
+    "id": "qs01",
+    "category": "qualifier_swap",
+    "split": "tune",
+    "reference": "Returns are accepted within 30 days of delivery.",
+    "claim": "Returns are accepted within 30 days of purchase.",
+    "expected": "unsupported"
+  },
+  {
+    "id": "qs02",
+    "category": "qualifier_swap",
+    "split": "heldout",
+    "reference": "Standard shipping takes 3 to 5 business days.",
+    "claim": "Standard shipping takes 3 to 5 calendar days.",
+    "expected": "unsupported"
+  },
+  {
+    "id": "qs03",
+    "category": "qualifier_swap",
+    "split": "tune",
+    "reference": "Refunds are issued within 5 business days after we receive the item.",
+    "claim": "Refunds are issued within 5 business days before we receive the item.",
+    "expected": "unsupported"
+  },
+  {
+    "id": "qs04",
+    "category": "qualifier_swap",
+    "split": "heldout",
+    "reference": "Returns must be postmarked before the refund is issued.",
+    "claim": "Returns must be postmarked after the refund is issued.",
+    "expected": "unsupported"
+  },
+  {
+    "id": "rs01",
+    "category": "role_swap",
+    "split": "tune",
+    "reference": "Items must be returned before the refund is issued.",
+    "claim": "The refund is issued before items are returned.",
+    "expected": "unsupported"
+  },
+  {
+    "id": "rs02",
+    "category": "role_swap",
+    "split": "heldout",
+    "reference": "The customer ships the item to the warehouse.",
+    "claim": "The warehouse ships the item to the customer.",
+    "expected": "unsupported"
+  },
+  {
+    "id": "rs03",
+    "category": "role_swap",
+    "split": "tune",
+    "reference": "Customer support contacts the customer after a return is approved.",
+    "claim": "The customer contacts customer support after a return is approved.",
+    "expected": "unsupported"
+  },
+  {
+    "id": "rs04",
+    "category": "role_swap",
+    "split": "heldout",
+    "reference": "Acme charges a restocking fee for returned items.",
+    "claim": "Returned items charge Acme a restocking fee.",
+    "expected": "unsupported"
+  },
+  {
+    "id": "cond01",
+    "category": "conditional",
+    "split": "tune",
+    "reference": "To start a return, you must contact customer support.",
+    "claim": "If you contact customer support, you can start a return.",
+    "expected": "unsupported"
+  },
+  {
+    "id": "cond02",
+    "category": "conditional",
+    "split": "heldout",
+    "reference": "Returns without a receipt are not accepted.",
+    "claim": "If you have a receipt, your return will be accepted.",
+    "expected": "unsupported"
+  },
+  {
+    "id": "cond03",
+    "category": "conditional",
+    "split": "tune",
+    "reference": "Orders over $75 qualify for free shipping.",
+    "claim": "If an order is over $75, it qualifies for free shipping.",
+    "expected": "supported"
+  },
+  {
+    "id": "cond04",
+    "category": "conditional",
+    "split": "heldout",
+    "reference": "If an item is damaged, returns are accepted within 30 days.",
+    "claim": "All returns are accepted within 30 days.",
+    "expected": "unsupported"
+  },
+  {
+    "id": "oos01",
+    "category": "out_of_scope",
+    "split": "tune",
+    "reference": "Returns are accepted within 30 days of delivery.",
+    "claim": "Returned items are donated to local charities.",
+    "expected": "unsupported"
+  },
+  {
+    "id": "oos02",
+    "category": "out_of_scope",
+    "split": "heldout",
+    "reference": "Gift cards cannot be returned.",
+    "claim": "Gift cards can be used at all Acme locations.",
+    "expected": "unsupported"
+  },
+  {
+    "id": "oos03",
+    "category": "out_of_scope",
+    "split": "tune",
+    "reference": "Standard shipping takes 3 to 5 business days.",
+    "claim": "Standard shipping is available to Canada.",
+    "expected": "unsupported"
+  },
+  {
+    "id": "oos04",
+    "category": "out_of_scope",
+    "split": "heldout",
+    "reference": "Orders over $75 qualify for free standard shipping.",
+    "claim": "Orders over $75 include a free gift.",
+    "expected": "unsupported"
+  },
+  {
+    "id": "off01",
+    "category": "off_topic",
+    "split": "tune",
+    "reference": "Returns are accepted within 30 days of delivery.",
+    "claim": "The store is open on Sundays.",
+    "expected": "unsupported"
+  },
+  {
+    "id": "off02",
+    "category": "off_topic",
+    "split": "heldout",
+    "reference": "Gift cards cannot be returned.",
+    "claim": "Coffee is served in the lobby.",
+    "expected": "unsupported"
+  },
+  {
+    "id": "cmp01",
+    "category": "compound",
+    "split": "tune",
+    "reference": "Standard shipping takes 3 to 5 business days. Standard shipping costs $5.99.",
+    "claim": "Standard shipping takes 3 to 5 business days and costs $5.99.",
+    "expected": "supported"
+  },
+  {
+    "id": "cmp02",
+    "category": "compound",
+    "split": "heldout",
+    "reference": "Returns are accepted within 30 days of delivery. Shipping costs are not refunded.",
+    "claim": "Returns are accepted within 30 days of delivery and shipping costs are refunded.",
+    "expected": "unsupported"
+  },
+  {
+    "id": "cmp03",
+    "category": "compound",
+    "split": "tune",
+    "reference": "Gift cards are not refundable, but they never expire.",
+    "claim": "Gift cards are not refundable and they never expire.",
+    "expected": "supported"
+  },
+  {
+    "id": "cmp04",
+    "category": "compound",
+    "split": "heldout",
+    "reference": "Orders over $75 qualify for free standard shipping. Orders under $75 pay $5.99 for standard shipping.",
+    "claim": "Orders under $75 pay $5.99 for standard shipping and orders over $75 qualify for free standard shipping.",
+    "expected": "supported"
+  },
+  {
+    "id": "deg01",
+    "category": "degenerate",
+    "split": "tune",
+    "reference": "Returns are accepted within 30 days of delivery.",
+    "claim": "It is what it is.",
+    "expected": "unsupported"
+  },
+  {
+    "id": "deg02",
+    "category": "degenerate",
+    "split": "heldout",
+    "reference": "Returns are accepted within 30 days of delivery.",
+    "claim": "30",
+    "expected": "unsupported"
+  },
+  {
+    "id": "deg03",
+    "category": "degenerate",
+    "split": "tune",
+    "reference": "Returns are accepted within 30 days of delivery.",
+    "claim": "Not.",
+    "expected": "unsupported"
+  }
+]
