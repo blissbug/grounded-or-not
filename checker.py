@@ -1,0 +1,355 @@
+#!/usr/bin/env python3
+"""Grounded or not: a small deterministic groundedness checker.
+
+Usage:
+    python checker.py REFERENCE.txt ANSWER.txt
+
+Both documents are split into sentences. For every claim in the answer, the
+checker retrieves the single reference sentence with the most content-word
+overlap and then applies three conservative support rules: content coverage,
+number agreement, and negation polarity.
+
+Standard library only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from collections.abc import Iterable, Sequence
+from functools import lru_cache
+from pathlib import Path
+
+SUPPORTED = "supported"
+UNSUPPORTED = "unsupported"
+
+# Function words that carry no factual content in policy-style prose.
+# Numbers, negation cues, and relation words (within/after/over/...) are
+# deliberately absent, so they must be matched by the passage.
+STOPWORDS = frozenset(
+    """
+    a an the
+    i me my mine we us our ours you your yours he him his she her hers
+    it its they them their theirs this that these those
+    who whom whose which what when where why how whether
+    am is are was were be been being
+    have has had having do does did done
+    of in on at for from with to into onto about as per via upon
+    than then there here also just very please because so
+    """.split()
+)
+
+# Negation is checked as a polarity flag, not as ordinary content.
+NEGATION_CUES = frozenset(
+    "not no never none nothing nobody nowhere neither nor without non "
+    "hardly barely seldom rarely".split()
+)
+
+# Sentence splitting protects these common abbreviations from false breaks.
+_ABBREVIATIONS = frozenset(
+    "mr mrs ms dr prof st vs etc e.g i.e a.m p.m u.s u.k no approx inc ltd co".split()
+)
+
+_TOKEN = re.compile(r"\d+(?:\.\d+)?|[a-z]+|%")
+_SENTENCE_END = re.compile(r"[.!?]+")
+_ABBREVIATION_AT_END = re.compile(r"([A-Za-z]+(?:\.[A-Za-z]+)*)\.$")
+_LIST_MARKER = re.compile(r"^(?:[-*\u2022]|\d+[.)]|#+)\s*")
+_CLOSERS = "\"')]}\u201d\u2019"
+
+_CONTRACTION_MAP = {
+    "cannot": "can not",
+    "can't": "can not",
+    "won't": "will not",
+    "shan't": "shall not",
+    "don't": "do not",
+    "doesn't": "does not",
+    "didn't": "did not",
+    "isn't": "is not",
+    "aren't": "are not",
+    "wasn't": "was not",
+    "weren't": "were not",
+    "shouldn't": "should not",
+    "couldn't": "could not",
+    "wouldn't": "would not",
+    "hasn't": "has not",
+    "haven't": "have not",
+    "hadn't": "had not",
+}
+_CONTRACTION_RE = re.compile(
+    r"\b(?:cannot|can't|won't|shan't|don't|doesn't|didn't|isn't|aren't|"
+    r"wasn't|weren't|shouldn't|couldn't|wouldn't|hasn't|haven't|hadn't)\b",
+    re.IGNORECASE,
+)
+_AUX_CONTRACTIONS = (
+    (re.compile(r"\b(\w+)'re\b", re.IGNORECASE), r"\1 are"),
+    (re.compile(r"\b(\w+)'ve\b", re.IGNORECASE), r"\1 have"),
+    (re.compile(r"\b(\w+)'ll\b", re.IGNORECASE), r"\1 will"),
+    (re.compile(r"\b(\w+)'d\b", re.IGNORECASE), r"\1 would"),
+    (re.compile(r"\b(\w+)'m\b", re.IGNORECASE), r"\1 am"),
+    (re.compile(r"\b(\w+)'s\b", re.IGNORECASE), r"\1"),
+)
+
+
+def _normalize(text: str) -> str:
+    """Normalize typography and contractions before tokenization."""
+    text = text.replace("\u2019", "'").replace("\u2018", "'")
+    text = _CONTRACTION_RE.sub(
+        lambda match: _CONTRACTION_MAP[match.group(0).lower()], text
+    )
+    for pattern, replacement in _AUX_CONTRACTIONS:
+        text = pattern.sub(replacement, text)
+    return text.lower()
+
+
+def tokenize(text: str) -> list[str]:
+    """Return lowercase word, number, and percent tokens."""
+    return _TOKEN.findall(_normalize(text))
+
+
+def content_tokens(text: str) -> list[str]:
+    """Tokens that must be matched for a claim to be supported."""
+    return [token for token in tokenize(text) if token not in STOPWORDS]
+
+
+def split_sentences(text: str) -> list[str]:
+    """Split prose into sentences without breaking decimals or abbreviations."""
+    sentences: list[str] = []
+    for raw_line in text.splitlines():
+        line = _LIST_MARKER.sub("", raw_line.strip()).strip()
+        if not line:
+            continue
+        start = 0
+        for match in _SENTENCE_END.finditer(line):
+            end = match.end()
+            if end < len(line) and not (line[end].isspace() or line[end] in _CLOSERS):
+                continue  # e.g. 12.99 or a dotted abbreviation
+            if line[match.start()] == ".":
+                abbreviation = _ABBREVIATION_AT_END.search(line[:end])
+                if (
+                    abbreviation
+                    and abbreviation.group(1).lower() in _ABBREVIATIONS
+                ):
+                    continue
+            sentence = line[start:end].strip()
+            if sentence:
+                sentences.append(sentence)
+            start = end
+        tail = line[start:].strip()
+        if tail:
+            sentences.append(tail)
+    return sentences
+
+
+@lru_cache(maxsize=None)
+def _stems(token: str) -> frozenset[str]:
+    """Possible base forms of a token, using deliberately small suffix rules."""
+    if not token.isalpha() or len(token) <= 3:
+        return frozenset((token,))
+    forms = {token}
+    if token.endswith("ies") and len(token) > 4:
+        forms.add(token[:-3] + "y")
+    if (
+        token.endswith("es")
+        and len(token) > 4
+        and token[:-2].endswith(("s", "x", "z", "ch", "sh"))
+    ):
+        forms.add(token[:-2])
+    if token.endswith("s") and len(token) > 3 and not token.endswith(("ss", "us", "is")):
+        forms.add(token[:-1])
+    if token.endswith("ed") and len(token) > 3:
+        base = token[:-2]
+        forms.add(base)
+        forms.add(token[:-1])
+        if len(base) > 3 and base[-1] == base[-2]:
+            forms.add(base[:-1])
+    if token.endswith("ing") and len(token) > 5:
+        base = token[:-3]
+        forms.add(base)
+        forms.add(base + "e")
+        if len(base) > 3 and base[-1] == base[-2]:
+            forms.add(base[:-1])
+    return frozenset(forms)
+
+
+def _stem_union(tokens: Iterable[str]) -> set[str]:
+    stems: set[str] = set()
+    for token in tokens:
+        stems.update(_stems(token))
+    return stems
+
+
+def _is_number(token: str) -> bool:
+    return bool(token) and token[0].isdigit()
+
+
+def _unique(items: Iterable[str]) -> list[str]:
+    seen: set[str] = set()
+    result: list[str] = []
+    for item in items:
+        if item not in seen:
+            seen.add(item)
+            result.append(item)
+    return result
+
+
+def _closest_number(value: str, candidates: Sequence[str]) -> str | None:
+    if not candidates:
+        return None
+    target = float(value)
+    best = candidates[0]
+    best_delta = abs(float(best) - target)
+    for candidate in candidates[1:]:
+        delta = abs(float(candidate) - target)
+        if delta < best_delta:
+            best, best_delta = candidate, delta
+    return best
+
+
+def _format_words(words: Sequence[str]) -> str:
+    return ", ".join(f"'{word}'" for word in words)
+
+
+def retrieve_passage(claim: str, reference_sentences: Sequence[str]) -> str | None:
+    """Return the reference sentence with the most content-word overlap.
+
+    Ties prefer the shorter sentence, then the earlier sentence. Returns None
+    when no reference sentence shares a content word with the claim.
+    """
+    claim_terms = set(content_tokens(claim))
+    if not claim_terms:
+        return None
+    best_sentence: str | None = None
+    best_score = (0, 0, 0)
+    for index, sentence in enumerate(reference_sentences):
+        sentence_terms = content_tokens(sentence)
+        sentence_stems = _stem_union(sentence_terms)
+        matched = sum(1 for term in claim_terms if _stems(term) & sentence_stems)
+        score = (matched, -len(sentence_terms), -index)
+        if score > best_score:
+            best_score = score
+            best_sentence = sentence
+    return best_sentence if best_score[0] > 0 else None
+
+
+def check_support(claim: str, evidence: str) -> tuple[str, str]:
+    """Decide whether one reference sentence supports a claim."""
+    claim_terms = content_tokens(claim)
+    evidence_terms = content_tokens(evidence)
+    evidence_stems = _stem_union(evidence_terms)
+    issues: list[str] = []
+
+    # Numbers are never stopwords: a changed quantity is not a paraphrase.
+    claim_numbers = _unique(token for token in claim_terms if _is_number(token))
+    evidence_numbers = [token for token in evidence_terms if _is_number(token)]
+    for number in claim_numbers:
+        if number in evidence_numbers:
+            continue
+        closest = _closest_number(number, evidence_numbers)
+        if closest is None:
+            issues.append(
+                f"the claim gives the number {number}, which the passage does not"
+            )
+        else:
+            issues.append(f"the claim says {number} but the passage says {closest}")
+
+    # Presence of a negation cue is compared, not its scope.
+    claim_negated = any(token in NEGATION_CUES for token in claim_terms)
+    evidence_negated = any(token in NEGATION_CUES for token in evidence_terms)
+    if claim_negated != evidence_negated:
+        if claim_negated:
+            issues.append("the claim is negated but the passage is not")
+        else:
+            issues.append("the passage is negated but the claim is not")
+
+    # Every remaining content word in the claim must appear in the passage.
+    missing = [
+        term
+        for term in _unique(claim_terms)
+        if not _is_number(term)
+        and term not in NEGATION_CUES
+        and not (_stems(term) & evidence_stems)
+    ]
+    if missing:
+        issues.append("the passage does not mention " + _format_words(missing))
+
+    if issues:
+        return UNSUPPORTED, "Not supported: " + "; ".join(issues) + "."
+    return (
+        SUPPORTED,
+        "The claim's content words, numbers, and negation all match this passage.",
+    )
+
+
+def check_claim(claim: str, reference_sentences: Sequence[str]) -> dict[str, object]:
+    """Return one result record for a single claim."""
+    claim = claim.strip()
+    claim_terms = content_tokens(claim)
+    checkable = [
+        token for token in claim_terms if token not in NEGATION_CUES and token.isalpha()
+    ]
+    if not checkable:
+        return {
+            "claim": claim,
+            "verdict": UNSUPPORTED,
+            "evidence": None,
+            "explanation": "The claim has no checkable content words.",
+        }
+    evidence = retrieve_passage(claim, reference_sentences)
+    if evidence is None:
+        return {
+            "claim": claim,
+            "verdict": UNSUPPORTED,
+            "evidence": None,
+            "explanation": "No reference sentence shares any content word with this claim.",
+        }
+    verdict, explanation = check_support(claim, evidence)
+    return {
+        "claim": claim,
+        "verdict": verdict,
+        "evidence": evidence,
+        "explanation": explanation,
+    }
+
+
+def check_answer(reference: str, answer: str) -> list[dict[str, object]]:
+    """Check every claim in an answer against a reference document."""
+    reference_sentences = split_sentences(reference)
+    claims = split_sentences(answer)
+    return [check_claim(claim, reference_sentences) for claim in claims]
+
+
+def _read_text(path: str) -> str:
+    return Path(path).read_text(encoding="utf-8-sig")
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="checker.py",
+        description=(
+            "Report which claims in an answer are supported by a reference document."
+        ),
+    )
+    parser.add_argument("reference", help="path to the reference document")
+    parser.add_argument("answer", help="path to the answer to check")
+    args = parser.parse_args(argv)
+
+    try:
+        reference = _read_text(args.reference)
+        answer = _read_text(args.answer)
+    except OSError as error:
+        print(f"checker.py: error: {error}", file=sys.stderr)
+        return 2
+
+    results = check_answer(reference, answer)
+    try:
+        sys.stdout.reconfigure(encoding="utf-8")
+    except (AttributeError, OSError):
+        pass
+    print(json.dumps(results, indent=2, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
