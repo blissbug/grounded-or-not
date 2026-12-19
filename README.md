@@ -1,61 +1,23 @@
 # Grounded or not
 
-A small groundedness checker for the "Grounded or not" take-home. Give it a
-reference document and an AI answer; it splits the answer into claims and
-reports, for each claim, whether one reference passage passes its lexical
-checks, looks unclear, or does not support it.
+A small Python checker that compares an AI answer with a reference policy.
+It splits the answer into claims and returns a verdict, evidence, and
+explanation for each one.
 
-The default lexical checker uses only the standard library and requires no
-network access. An optional NLI judge downloads a public model; no API key is
-required.
+**A `supported` verdict is not proof of entailment.** The default judge uses
+simple lexical checks; optional NLI models can still make confident mistakes.
+Review important decisions yourself.
 
-## Run it
+## Quick start
+
+The default checker needs only Python 3.11 and the standard library:
 
 ```bash
 python checker.py examples/policy.txt examples/mixed_answer.txt
 python -m unittest
 ```
 
-To try an NLI judge (Python 3.11, CPU):
-
-```bash
-pip install -r requirements-nli.txt
-python checker.py examples/policy.txt examples/mixed_answer.txt --judge nli-small
-python checker.py examples/policy.txt examples/mixed_answer.txt --judge nli-base
-```
-
-The first run downloads the pinned model into the Hugging Face cache. The
-small checkpoint is approximately 283 MB and the base checkpoint 369 MB;
-actual cache use can be larger. Loading and inference take additional time.
-The default remains `--judge lexical`.
-
-The CLI takes two file paths, prints a JSON array with one object per claim,
-and exits `0` even when claims are unsupported. A missing or unreadable file
-exits `2` with the error on stderr. Tested with Python 3.11.
-
-## Verdicts: what `supported` means
-
-**No verdict is proof of entailment.** In the default lexical mode,
-`supported` means the claim passed lexical checks against one passage; a
-claim that drops a non-numeric condition can still pass. The table below
-describes lexical mode.
-
-| Verdict | Meaning |
-|---|---|
-| `supported` | Every content word and number in the claim appears in the cited passage, negation polarity matches, and the passage has no number the claim leaves out. |
-| `unclear` | The wording matches, but the passage contains a number the claim omits. The claim may have dropped a condition, threshold, or range bound; a human should check. |
-| `unsupported` | A check failed: changed or missing number, polarity mismatch, content word absent from the passage, no shared wording with any reference sentence, or no checkable words. |
-
-Each result has four fields:
-
-| Field | Meaning |
-|---|---|
-| `claim` | One sentence from the answer. |
-| `verdict` | `"supported"`, `"unclear"`, or `"unsupported"`. |
-| `evidence` | The single reference sentence the verdict was based on, or `null` when no reference sentence shares a content word with the claim. |
-| `explanation` | Why that sentence did or did not pass. |
-
-First two records from the mixed example:
+The CLI takes a reference file and an answer file and outputs a JSON array:
 
 ```json
 [
@@ -64,201 +26,140 @@ First two records from the mixed example:
     "verdict": "supported",
     "evidence": "Returns are accepted within 30 days of delivery.",
     "explanation": "Passed lexical checks: every claim word, number, and negation matches this passage (not a proof of entailment)."
-  },
-  {
-    "claim": "Sale items are eligible for return.",
-    "verdict": "unsupported",
-    "evidence": "Sale items are final sale and are not eligible for return.",
-    "explanation": "Not supported: the passage is negated but the claim is not."
   }
 ]
 ```
 
-From Python, `checker.check_answer(reference_text, answer_text)` returns the same
-list of dictionaries. To choose a model from Python, pass
-`judge=nli_judge.make_judge("nli-small")` after importing `nli_judge`.
+It exits with code `0` even if claims are unsupported; file or model loading
+errors exit with code `2`. From Python, use
+`checker.check_answer(reference_text, answer_text)`.
 
-In NLI mode, the number and negation checks run first. Otherwise, the model
-compares the retrieved sentence (premise) with the claim (hypothesis):
-confident top-label entailment is `supported`, neutral or weak entailment is
-`unclear`, and top-label contradiction is `unsupported`. Model scores are
-included in the explanation; they are not guarantees of correctness.
-
-## Example cases
-
-All three answers are checked against `examples/policy.txt`, an invented Acme
-Outlet customer policy with sections for returns, refunds, exceptions, shipping,
-and repairs.
-
-| File | What it shows | Expected result |
-|---|---|---|
-| `examples/supported_answer.txt` | Quotes the policy faithfully, including one shortened but still complete claim. | 6 of 6 supported |
-| `examples/unsupported_answer.txt` | Four confident errors: `after` instead of `within`, 10 days instead of 5, dropped `not`, and gift cards turned from "never expire" into "expire one year after purchase". | 0 of 4 supported |
-| `examples/mixed_answer.txt` | Ten claims: faithful statements, a paraphrase, invented detail, missing conditions, a changed threshold, and an exception. | 5 supported, 5 unsupported by the baseline |
-
-For example, "Orders qualify for free standard shipping." against "Orders over
-$75 qualify for free standard shipping." now returns `unclear` instead of
-`supported`, because the passage's 75 is missing from the claim.
-
-## Challenge evaluation
-
-The existing three answer examples contain the 10 distinct challenge claims
-below. I labelled each from the reference before running the checker.
-`tests/test_checker.py` records the baseline's actual verdicts, including
-mistakes. Expected labels are binary:
-`unsupported` means the reference does not justify the claim.
-
-| Case | Expected | Baseline | NLI small | NLI base |
-|---|---|---|---|---|
-| Exact support | supported | supported | supported | supported |
-| Paraphrase | supported | unsupported | supported | supported |
-| Added detail | unsupported | unsupported | unclear | unclear |
-| Changed number | unsupported | unsupported | unsupported | unsupported |
-| Negation | unsupported | unsupported | unsupported | unsupported |
-| Missing condition | unsupported | supported | supported | unclear |
-| Mixed answer, claim 1 | supported | supported | supported | supported |
-| Mixed answer, claim 2 | unsupported | unsupported | unsupported | unsupported |
-| Rule and exception | unsupported | unsupported | unclear | unclear |
-| Dropped nonnumeric condition | unsupported | supported | supported | unclear |
-
-On these ten entries the baseline and small model each falsely approve two
-of seven unsupported entries; the base model abstains on both. These examples
-are not an independent benchmark: some entries repeat a claim.
-
-## Experiments: lexical vs NLI
-
-The separate `eval/cases.json` contains 65 hand-written cases, split into 34
-`tune` and 31 `heldout` cases. Binary expected labels mean that the full
-reference does or does not justify the claim. `unclear` is an abstention, not
-a correct approval. The sets are small and contain related templates, so the
-following results are illustrative, not benchmark claims.
-
-| Heldout result | Lexical | NLI small | NLI base |
-|---|---:|---:|---:|
-| Supported claims approved | 2/8 | 6/8 | 6/8 |
-| Unsupported claims wrongly approved | 8/23 | 5/23 | 4/23 |
-| Unsupported claims unclear | 2/23 | 4/23 | 4/23 |
-| Unsupported claims rejected | 13/23 | 14/23 | 15/23 |
-
-Both NLI models approved all three heldout paraphrases; lexical approved none.
-All three heldout negation-scope traps were wrongly approved by lexical and
-rejected by both NLI judges. Conversely, the small model wrongly approved all
-four heldout dropped-condition cases; the base model approved three and
-abstained on one. Both wrongly approved a heldout role reversal. Number
-guards reject the valid inference that an $80 order qualifies under an over
-$75 rule, and single-sentence retrieval can prevent multi-sentence support.
-
-Thresholds of 0.80 (small) and 0.85 (base) were chosen using the tune split:
-they reduce wrong approvals compared with 0.50 without reducing supported
-approvals on that split. The heldout results above were not used to select
-them. High model confidence still failed on several dropped conditions.
-On this Windows CPU, earlier full 65-case runs took about 26 seconds for
-small and 65 seconds for base including model loading; timings vary.
+### Optional: try the NLI judges
 
 ```bash
+python -m pip install -r requirements-nli.txt
+python checker.py examples/policy.txt examples/mixed_answer.txt --judge nli-small
+python checker.py examples/policy.txt examples/mixed_answer.txt --judge nli-base
+```
+
+The first run downloads a public, pinned model to the Hugging Face cache; no
+API key is needed. The small checkpoint is approximately 283 MB and the base
+checkpoint 369 MB; cache use can be larger. CPU inference is slower than the
+lexical checker. `--judge lexical` is the default.
+
+## How it works
+
+1. **Split** the answer and reference into sentences.
+2. **Retrieve** the single reference sentence with the most content-word
+   overlap. If there is no overlap, evidence is `null`.
+3. **Judge** the claim against that sentence. Both judges check number
+   agreement and the presence of negation; these checks do not understand
+   arithmetic or negation scope.
+
+| Verdict | Lexical judge | NLI judge |
+|---|---|---|
+| `supported` | The lexical checks pass. | Entailment is the top model label and meets the threshold. |
+| `unclear` | The otherwise-matching claim omits a number or an explicit condition cue from the passage. | Neutral or low-confidence entailment; a person should review it. |
+| `unsupported` | A lexical check fails, or no passage is retrieved. | A guard fails, the top label is contradiction, or no passage is retrieved. |
+
+The lexical check requires claim content words and numbers to appear in the
+passage, with simple suffix matching and matching negation presence. Its
+`unclear` rule flags omitted numbers and the cues `if`, `when`, `unless`,
+`only`, `after`, `before`, and `weekdays`. For example, “Repairs are covered”
+is unclear if the passage says coverage applies only after one year. This is
+not condition parsing: it can miss other wording or flag an unrelated clause.
+In NLI mode the number and negation guards run before the model, and the
+explanation includes model scores; the condition-cue rule is lexical only.
+
+Each verdict applies to the **whole answer sentence**, not individual clauses.
+For a mixed sentence such as “Returns are accepted within 30 days and include
+free pickup,” the checker returns one verdict and identifies missing words; it
+does not separately approve the true clause. `unsupported` includes both
+contradictions and missing evidence—it does not mean the claim is proven false.
+
+## Examples
+
+All example text is invented. The baseline's current output is:
+
+| Answer file | What it demonstrates | Lexical results |
+|---|---|---|
+| `examples/supported_answer.txt` | Mostly faithful claims; one omits the refund start condition | 5 supported, 1 unclear |
+| `examples/unsupported_answer.txt` | Changed wording, numbers, and negation | 4 unsupported |
+| `examples/mixed_answer.txt` | Faithful claims and several challenge cases | 3 supported, 2 unclear, 5 unsupported |
+
+The challenge test in `tests/test_checker.py` records ten labelled entries
+from the examples, including repeated claims. After the condition-cue change,
+lexical wrongly approved 0 of the 7 unsupported entries, down from 2; both
+are now unclear. Earlier NLI runs approved 2 (small) and 0 (base).
+These examples are not an independent benchmark.
+
+## Experiments
+
+`eval/cases.json` contains 65 hand-written cases, including dropped conditions,
+negation scope, paraphrases, changed numbers, role swaps, and compound claims.
+The expected label says whether the **full reference** justifies each claim.
+`unclear` is an abstention, not a correct approval.
+
+```bash
+# Run all cases, or choose --split tune or --split heldout
 python evaluate.py --judge lexical --split heldout --misses
 python evaluate.py --judge nli-small --split heldout --misses
 python evaluate.py --judge nli-base --split heldout --misses
 ```
 
-The pinned models are `cross-encoder/nli-deberta-v3-xsmall` (Apache-2.0)
-and `MoritzLaurer/DeBERTa-v3-base-mnli-fever-anli` (MIT). Revisions and
-thresholds are in `nli_judge.py`. Scores are mapped using each model's own
-label configuration.
+### Results
 
-## How a verdict is made
+On the 31-case heldout split:
 
-```mermaid
-flowchart LR
-    IN["policy.txt + answer.txt"] --> SPLIT["split_sentences()"]
-    SPLIT --> REF["reference sentences"]
-    SPLIT --> CLAIMS["claim sentences"]
-    CLAIMS --> RET["retrieve_passage(claim, reference)"]
-    REF --> RET
-    RET --> SUP["check_support(claim, evidence)"]
-    SUP --> OUT["JSON records"]
-```
+| Outcome | Lexical | NLI small | NLI base |
+|---|---:|---:|---:|
+| Supported claims approved | 2/8 | 6/8 | 6/8 |
+| Supported claims unclear / rejected | 1 / 5 | 0 / 2 | 0 / 2 |
+| Unsupported claims wrongly approved | 6/23 | 5/23 | 4/23 |
+| Unsupported claims unclear / rejected | 4 / 13 | 4 / 14 | 4 / 15 |
 
-1. **Split** both documents at `.`, `!`, and `?`, without breaking decimals
-   (`$12.99`), times (`9 a.m.`), a short list of abbreviations (`e.g.`, `Dr.`,
-   `etc.`), or bullet markers. Lines are split independently.
-2. **Retrieve the passage.** Pick the single reference sentence with the most
-   content words in common with the claim (ties prefer the shorter, then the
-   earlier sentence). Content words are all tokens except a short list of
-   function words; relation words (`within`, `after`, `over`, `and`, `or`),
-   numbers, and negation words are kept. No shared word means `evidence: null`
-   and `unsupported`.
-3. **Check the claim** against that sentence. In lexical mode:
-   - every number in the claim must appear in the sentence;
-   - the claim and the sentence must both be negated or both affirmative
-     (contractions such as `can't` are expanded first);
-   - every remaining content word in the claim must appear in the sentence,
-     tolerating plurals and `-ed` / `-ing` endings;
-   - if anything above fails → `unsupported`;
-   - if the sentence has a number the claim leaves out → `unclear`;
-   - otherwise → `supported`.
+Both NLI models approved all three heldout paraphrases and rejected all three
+negation-scope traps; lexical approved none of the paraphrases and wrongly
+approved all three traps. But NLI small wrongly approved all four heldout
+dropped-condition cases; NLI base approved three and abstained on one.
+High model confidence is not a guarantee.
 
-That is the whole rule. A claim with no checkable words left (`"Not."`,
-`"30"`, `"It is what it is."`) is `unsupported`.
+**Interpretation:** NLI improved several results on this set, but dropped
+conditions remain a serious risk. The lexical change moved two heldout wrong
+approvals to `unclear` (8/23 to 6/23), rather than proving them false. The set is small, hand-written, and contains
+related templates. Although thresholds were chosen using the tune split,
+heldout results at several thresholds were also viewed during exploration, so
+this is **not a blind final evaluation**. Use fresh cases for a stronger test.
 
-## Design decision: retrieval and checking are separate
+### What we tried and what is next
 
-`retrieve_passage` answers "which passage is this claim about?";
-`check_support` answers "does that passage pass this claim?". The optional NLI
-judge plugs into `check_answer` without changing retrieval, splitting, or the
-output format.
+We kept lexical matching as a dependency-free, auditable baseline and compared
+it with two NLI models to test whether paraphrases and negation improved.
+NLI helped on those examples but still missed conditions. Some claims need
+more than one passage; the current results do not establish that embeddings
+would fix them.
 
-## Where it gets wrong
+With more time, we would label relevant evidence in a fresh set of longer
+policies, including exceptions, and compare single- and multi-passage retrieval
+using lexical and hybrid/embedding methods. Running judges against the same
+labelled evidence would separate retrieval failures from judging failures.
+We would also investigate clause-level verdicts and condition handling, because
+better retrieval alone cannot fix a judge that misreads the right passage.
 
-**False positives (unsupported claims that pass, reported `supported`):**
+## Limitations
 
-- **Non-numeric dropped conditions.** "Contact customer support between 9 a.m.
-  and 5 p.m." passes against the policy sentence that adds "on weekdays". The
-  `unclear` rule only looks for omitted numbers.
-- **Negation scope.** Only the presence of a negation cue is compared, not what
-  it negates. "Items in their original packaging cannot be returned." passes
-  against "Items **not** in their original packaging cannot be returned.", and
-  "Gift cards are not refundable, so they expire." passes against "Gift cards
-  are not refundable, but they never expire."
-- **Word order and relations.** Content words are compared as a bag, so a
-  claim that swaps who does what to whom can pass.
+- **Dropped conditions and relations:** lexical matching is a bag of words;
+  neither judge reliably catches every missing condition or role reversal.
+- **Numbers and negation:** the guards catch some flips but can also reject
+  valid inferences, such as an $80 order under an “over $75” rule.
+- **One passage:** a claim may need several sentences, or an exception may be
+  overlooked. Even a correct verdict can cite the wrong evidence.
+- **Lexical abstention:** an omitted number or condition cue can trigger
+  `unclear` even when it belongs to an unrelated clause; other conditions can
+  still be missed.
 
-**False negatives (true claims reported `unsupported`):**
-
-- **Synonyms and paraphrase.** "Standard delivery takes 3 to 5 business days."
-  is rejected because the policy says "Standard shipping…".
-- **Multi-part claims.** A sentence joining facts from two reference sentences
-  is rejected because only one evidence sentence is retrieved.
-- **Morphology and number words** beyond the simple suffix rules, spelled-out
-  numbers where the policy uses digits, and implied facts.
-
-**`unclear` is deliberately conservative.** It also fires when the claim drops
-an unrelated numeric clause, such as "Express shipping is available for
-$12.99." omitting the 1–2 day duration. Treat it as "a human should look".
-
-**Evidence can be the wrong sentence even when the verdict is right.**
-Retrieval picks one sentence by word overlap, so a claim that conflicts with an
-exception may retrieve the general rule and explain a missing word from it.
-
-## If I had more time
-
-Split compound claims so each clause can cite its own evidence sentence, and
-improve retrieval for rules with exceptions.
-
-## Repository layout
-
-```
-checker.py                 # splitter, retrieval, support rules, CLI
-nli_judge.py               # optional model-based judge
-evaluate.py                # evaluation harness
-eval/cases.json            # hand-labelled tune and heldout cases
-requirements-nli.txt       # optional dependencies
-examples/policy.txt        # reference document
-examples/supported_answer.txt
-examples/unsupported_answer.txt
-examples/mixed_answer.txt
-tests/test_checker.py      # unittest suite (python -m unittest)
-```
-
-All example text is invented for this exercise. The repository contains no
-secrets, credentials, or employer code.
+The optional models are `cross-encoder/nli-deberta-v3-xsmall` (Apache-2.0,
+threshold 0.80) and `MoritzLaurer/DeBERTa-v3-base-mnli-fever-anli` (MIT,
+threshold 0.85). Model revisions and label handling are in `nli_judge.py`.
+Earlier full 65-case CPU runs took about 26 seconds for small and 65 seconds
+for base, including loading; timings vary.

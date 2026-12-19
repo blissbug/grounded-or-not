@@ -13,8 +13,8 @@ Each claim gets one of three verdicts:
     supported    - every check passes and the passage has no number the claim
                    leaves out. This means "passed lexical checks", not
                    "entailment was proven".
-    unclear      - the wording matches, but the passage contains a number the
-                   claim omits, so the claim may have dropped a condition.
+    unclear      - the wording matches, but the passage contains a number or
+                   condition cue the claim omits; it may have dropped a condition.
     unsupported  - a check failed (changed number, polarity mismatch, missing
                    wording, or no shared wording at all).
 
@@ -61,6 +61,10 @@ NEGATION_CUES = frozenset(
     "not no never none nothing nobody nowhere neither nor without non "
     "hardly barely seldom rarely".split()
 )
+
+# Explicit condition cues are only a warning, not a parser: an omitted cue
+# may belong to an unrelated clause, and conditions can be expressed otherwise.
+CONDITION_CUES = frozenset("if when unless only after before weekdays".split())
 
 # Sentence splitting protects these common abbreviations from false breaks.
 _ABBREVIATIONS = frozenset("a.m p.m etc e.g i.e vs dr no".split())
@@ -289,6 +293,19 @@ def check_support(claim: str, evidence: str) -> tuple[str, str]:
             "out, so the claim may have dropped a condition or bound."
         )
 
+    # Compare normalized tokens rather than content words: "when" is a
+    # stopword but can introduce a condition.
+    claim_tokens = set(tokenize(claim))
+    omitted_cues = _unique(
+        token for token in tokenize(evidence)
+        if token in CONDITION_CUES and token not in claim_tokens
+    )
+    if omitted_cues:
+        return UNCLEAR, (
+            "Unclear: the passage includes " + _format_words(omitted_cues)
+            + ", which the claim leaves out; it may have omitted a condition."
+        )
+
     return (
         SUPPORTED,
         "Passed lexical checks: every claim word, number, and negation matches "
@@ -312,7 +329,7 @@ def check_claim(
             "claim": claim,
             "verdict": UNSUPPORTED,
             "evidence": None,
-            "explanation": "The claim has no checkable content words.",
+            "explanation": "The claim sentence has no checkable content words.",
         }
     evidence = retrieve_passage(claim, reference_sentences)
     if evidence is None:
@@ -320,9 +337,14 @@ def check_claim(
             "claim": claim,
             "verdict": UNSUPPORTED,
             "evidence": None,
-            "explanation": "No reference sentence shares any content word with this claim.",
+            "explanation": (
+                "No reference sentence shares any content word with this claim; "
+                "the whole claim sentence is unverified, not necessarily false."
+            ),
         }
     verdict, explanation = judge(claim, evidence)
+    if re.search(r"\b(?:and|or|but)\b", claim, re.IGNORECASE):
+        explanation += " Verdict applies to the whole claim sentence; clauses are not judged separately."
     return {
         "claim": claim,
         "verdict": verdict,

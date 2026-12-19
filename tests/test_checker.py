@@ -191,6 +191,27 @@ class SupportRuleTests(unittest.TestCase):
         self.assertIn("Passed lexical checks", result["explanation"])
         self.assertIn("not a proof of entailment", result["explanation"])
 
+    def test_explicit_omitted_condition_cues_are_unclear(self) -> None:
+        cases = [
+            ("Repairs are covered.", "After one year, repairs are covered only if a plan was purchased."),
+            ("Returns are accepted.", "Returns are accepted when items are unused."),
+            ("Returns are accepted.", "Returns are accepted unless items are damaged."),
+        ]
+        for claim, reference in cases:
+            with self.subTest(reference=reference):
+                self.assertEqual(checker.check_claim(claim, [reference])["verdict"], "unclear")
+
+    def test_matching_condition_cue_still_passes(self) -> None:
+        sentence = "Returns are accepted when items are unused."
+        self.assertEqual(checker.check_claim(sentence, [sentence])["verdict"], "supported")
+
+    def test_extra_condition_in_unrelated_clause_can_cause_abstention(self) -> None:
+        result = checker.check_claim(
+            "Gift cards never expire.",
+            ["Gift cards never expire, and refunds are issued after inspection."],
+        )
+        self.assertEqual(result["verdict"], "unclear")
+
     def test_retrieval_prefers_the_most_relevant_sentence(self) -> None:
         reference = [
             "Shipping costs are not refunded.",
@@ -244,9 +265,7 @@ class KnownLimitationTests(unittest.TestCase):
         )
         self.assertEqual(result["verdict"], "supported")
 
-    def test_non_numeric_dropped_condition_is_a_known_false_positive(self) -> None:
-        # The unclear rule only catches omitted numbers, not omitted wording
-        # such as "on weekdays".
+    def test_dropped_weekday_condition_is_unclear(self) -> None:
         reference = (
             "To start a return, contact customer support between 9 a.m. and "
             "5 p.m. on weekdays."
@@ -255,7 +274,32 @@ class KnownLimitationTests(unittest.TestCase):
             "To start a return, contact customer support between 9 a.m. and 5 p.m.",
             [reference],
         )
+        self.assertEqual(result["verdict"], "unclear")
+        self.assertIn("weekdays", result["explanation"])
+
+    def test_dropped_condition_can_still_pass_without_a_known_cue(self) -> None:
+        reference = "Returns are accepted for unused items."
+        result = checker.check_claim("Returns are accepted for items.", [reference])
         self.assertEqual(result["verdict"], "supported")
+
+    def test_compound_sentence_gets_one_whole_sentence_verdict(self) -> None:
+        reference = "Returns are accepted within 30 days."
+        results = checker.check_answer(
+            reference, "Returns are accepted within 30 days and include free pickup."
+        )
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0]["verdict"], "unsupported")
+        self.assertIn("pickup", results[0]["explanation"])
+        self.assertIn("whole claim sentence", results[0]["explanation"])
+        self.assertIn("clauses are not judged separately", results[0]["explanation"])
+
+    def test_compound_scope_is_clear_for_an_injected_judge(self) -> None:
+        result = checker.check_claim(
+            "Returns are accepted and pickup is free.",
+            ["Returns are accepted."],
+            judge=lambda claim, evidence: ("unclear", "Review this claim."),
+        )
+        self.assertIn("clauses are not judged separately", result["explanation"])
 
 
 class ExampleCaseTests(unittest.TestCase):
@@ -263,12 +307,15 @@ class ExampleCaseTests(unittest.TestCase):
         self.reference = load_example("policy.txt")
         self.sentences = checker.split_sentences(self.reference)
 
-    def test_supported_example_is_fully_supported(self) -> None:
+    def test_supported_example_flags_omitted_condition(self) -> None:
         results = checker.check_answer(
             self.reference, load_example("supported_answer.txt")
         )
         self.assertEqual(len(results), 6)
-        self.assertEqual([result["verdict"] for result in results], ["supported"] * 6)
+        self.assertEqual(
+            [result["verdict"] for result in results],
+            ["supported", "supported", "supported", "unclear", "supported", "supported"],
+        )
         for result in results:
             self.assertIn(result["evidence"], self.sentences)
 
@@ -290,7 +337,7 @@ class ExampleCaseTests(unittest.TestCase):
         self.assertEqual(
             [result["verdict"] for result in results],
             ["supported", "unsupported", "unsupported", "supported", "supported",
-             "unsupported", "unsupported", "supported", "supported", "unsupported"],
+             "unsupported", "unsupported", "unclear", "unclear", "unsupported"],
         )
         self.assertIn("negated", results[1]["explanation"])
         self.assertEqual(
@@ -311,11 +358,11 @@ class ExampleCaseTests(unittest.TestCase):
             ("mixed_answer.txt", 6, "unsupported", "unsupported"),  # added detail
             ("unsupported_answer.txt", 1, "unsupported", "unsupported"),  # number
             ("unsupported_answer.txt", 2, "unsupported", "unsupported"),  # negation
-            ("mixed_answer.txt", 7, "unsupported", "supported"),  # after one year omitted
+            ("mixed_answer.txt", 7, "unsupported", "unclear"),  # after one year omitted
             ("mixed_answer.txt", 0, "supported", "supported"),  # mixed: true
             ("mixed_answer.txt", 1, "unsupported", "unsupported"),  # mixed: false
             ("mixed_answer.txt", 9, "unsupported", "unsupported"),  # exception
-            ("mixed_answer.txt", 8, "unsupported", "supported"),  # weekdays omitted
+            ("mixed_answer.txt", 8, "unsupported", "unclear"),  # weekdays omitted
         ]
         observed = {}
         false_support = 0
@@ -327,7 +374,7 @@ class ExampleCaseTests(unittest.TestCase):
             actual = observed[filename][index]["verdict"]
             self.assertEqual(actual, baseline, (filename, index))
             false_support += expected == "unsupported" and actual == "supported"
-        self.assertEqual(false_support, 2)
+        self.assertEqual(false_support, 0)
 
     def test_empty_answer_has_no_results(self) -> None:
         self.assertEqual(checker.check_answer(self.reference, "\n"), [])
