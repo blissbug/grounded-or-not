@@ -285,11 +285,12 @@ class ExampleCaseTests(unittest.TestCase):
         self.assertIn("5", results[1]["explanation"])
         self.assertIn("negated", results[2]["explanation"])
 
-    def test_mixed_example_has_three_supported_claims(self) -> None:
+    def test_mixed_example_has_expected_baseline_verdicts(self) -> None:
         results = checker.check_answer(self.reference, load_example("mixed_answer.txt"))
         self.assertEqual(
             [result["verdict"] for result in results],
-            ["supported", "unsupported", "unsupported", "supported", "supported"],
+            ["supported", "unsupported", "unsupported", "supported", "supported",
+             "unsupported", "unsupported", "supported", "supported", "unsupported"],
         )
         self.assertIn("negated", results[1]["explanation"])
         self.assertEqual(
@@ -301,6 +302,32 @@ class ExampleCaseTests(unittest.TestCase):
         for result in results:
             if result["evidence"] is not None:
                 self.assertIn(result["evidence"], self.sentences)
+
+    def test_challenge_cases_record_expected_and_baseline_verdicts(self) -> None:
+        # Human labels were chosen from the policy before checking baseline output.
+        cases = [
+            ("supported_answer.txt", 0, "supported", "supported"),  # exact
+            ("mixed_answer.txt", 5, "supported", "unsupported"),  # paraphrase
+            ("mixed_answer.txt", 6, "unsupported", "unsupported"),  # added detail
+            ("unsupported_answer.txt", 1, "unsupported", "unsupported"),  # number
+            ("unsupported_answer.txt", 2, "unsupported", "unsupported"),  # negation
+            ("mixed_answer.txt", 7, "unsupported", "supported"),  # after one year omitted
+            ("mixed_answer.txt", 0, "supported", "supported"),  # mixed: true
+            ("mixed_answer.txt", 1, "unsupported", "unsupported"),  # mixed: false
+            ("mixed_answer.txt", 9, "unsupported", "unsupported"),  # exception
+            ("mixed_answer.txt", 8, "unsupported", "supported"),  # weekdays omitted
+        ]
+        observed = {}
+        false_support = 0
+        for filename, index, expected, baseline in cases:
+            if filename not in observed:
+                observed[filename] = checker.check_answer(
+                    self.reference, load_example(filename)
+                )
+            actual = observed[filename][index]["verdict"]
+            self.assertEqual(actual, baseline, (filename, index))
+            false_support += expected == "unsupported" and actual == "supported"
+        self.assertEqual(false_support, 2)
 
     def test_empty_answer_has_no_results(self) -> None:
         self.assertEqual(checker.check_answer(self.reference, "\n"), [])
@@ -323,7 +350,7 @@ class CliTests(unittest.TestCase):
         )
         self.assertEqual(completed.returncode, 0, completed.stderr)
         results = json.loads(completed.stdout)
-        self.assertEqual(len(results), 5)
+        self.assertEqual(len(results), 10)
         self.assertEqual(
             set(results[0]), {"claim", "verdict", "evidence", "explanation"}
         )

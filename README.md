@@ -1,11 +1,13 @@
 # Grounded or not
 
-A small deterministic checker for the "Grounded or not" take-home. Give it a
+A small groundedness checker for the "Grounded or not" take-home. Give it a
 reference document and an AI answer; it splits the answer into claims and
 reports, for each claim, whether one reference passage passes its lexical
 checks, looks unclear, or does not support it.
 
-Standard library only. No API keys, model downloads, or network access.
+The default lexical checker uses only the standard library and requires no
+network access. An optional NLI judge downloads a public model; no API key is
+required.
 
 ## Run it
 
@@ -14,15 +16,29 @@ python checker.py examples/policy.txt examples/mixed_answer.txt
 python -m unittest
 ```
 
+To try an NLI judge (Python 3.11, CPU):
+
+```bash
+pip install -r requirements-nli.txt
+python checker.py examples/policy.txt examples/mixed_answer.txt --judge nli-small
+python checker.py examples/policy.txt examples/mixed_answer.txt --judge nli-base
+```
+
+The first run downloads the pinned model into the Hugging Face cache. The
+small checkpoint is approximately 283 MB and the base checkpoint 369 MB;
+actual cache use can be larger. Loading and inference take additional time.
+The default remains `--judge lexical`.
+
 The CLI takes two file paths, prints a JSON array with one object per claim,
 and exits `0` even when claims are unsupported. A missing or unreadable file
 exits `2` with the error on stderr. Tested with Python 3.11.
 
 ## Verdicts: what `supported` means
 
-**`supported` means the claim passed the lexical checks against one passage.
-It is not a proof of entailment.** The passage is not checked by a model, and
-a claim that drops a non-numeric condition can still pass.
+**No verdict is proof of entailment.** In the default lexical mode,
+`supported` means the claim passed lexical checks against one passage; a
+claim that drops a non-numeric condition can still pass. The table below
+describes lexical mode.
 
 | Verdict | Meaning |
 |---|---|
@@ -59,18 +75,26 @@ First two records from the mixed example:
 ```
 
 From Python, `checker.check_answer(reference_text, answer_text)` returns the same
-list of dictionaries.
+list of dictionaries. To choose a model from Python, pass
+`judge=nli_judge.make_judge("nli-small")` after importing `nli_judge`.
+
+In NLI mode, the number and negation checks run first. Otherwise, the model
+compares the retrieved sentence (premise) with the claim (hypothesis):
+confident top-label entailment is `supported`, neutral or weak entailment is
+`unclear`, and top-label contradiction is `unsupported`. Model scores are
+included in the explanation; they are not guarantees of correctness.
 
 ## Example cases
 
 All three answers are checked against `examples/policy.txt`, an invented Acme
-Outlet return policy (eleven sentences plus a heading).
+Outlet customer policy with sections for returns, refunds, exceptions, shipping,
+and repairs.
 
 | File | What it shows | Expected result |
 |---|---|---|
 | `examples/supported_answer.txt` | Quotes the policy faithfully, including one shortened but still complete claim. | 6 of 6 supported |
 | `examples/unsupported_answer.txt` | Four confident errors: `after` instead of `within`, 10 days instead of 5, dropped `not`, and gift cards turned from "never expire" into "expire one year after purchase". | 0 of 4 supported |
-| `examples/mixed_answer.txt` | Three faithful claims plus a negation flip ("Sale items are eligible for return") and a changed threshold (over $50 instead of over $75). | 3 supported, 2 unsupported |
+| `examples/mixed_answer.txt` | Ten claims: faithful statements, a paraphrase, invented detail, missing conditions, a changed threshold, and an exception. | 5 supported, 5 unsupported by the baseline |
 
 For example, "Orders qualify for free standard shipping." against "Orders over
 $75 qualify for free standard shipping." now returns `unclear` instead of
@@ -78,27 +102,69 @@ $75 qualify for free standard shipping." now returns `unclear` instead of
 
 ## Challenge evaluation
 
-`eval_cases.json` has 10 claims across nine cases. I labelled each claim from
-the reference before running the checker. `tests/test_evaluation.py` records
-the baseline's actual verdicts, including mistakes. Expected labels are binary:
+The existing three answer examples contain the 10 distinct challenge claims
+below. I labelled each from the reference before running the checker.
+`tests/test_checker.py` records the baseline's actual verdicts, including
+mistakes. Expected labels are binary:
 `unsupported` means the reference does not justify the claim.
 
-| Case | Expected | Baseline | NLI | Note |
+| Case | Expected | Baseline | NLI small | NLI base |
 |---|---|---|---|---|
-| Exact support | supported | supported | not run | Exact policy sentence. |
-| Paraphrase | supported | unsupported | not run | `delivery` differs from `shipping`; false rejection. |
-| Added detail | unsupported | unsupported | not run | Free pickup is absent. |
-| Changed number | unsupported | unsupported | not run | 60 differs from 30 days. |
-| Negation | unsupported | unsupported | not run | `can` reverses `cannot`. |
-| Missing condition | unsupported | supported | not run | Dropped `after one year`; **false support**. |
-| Mixed answer, claim 1 | supported | supported | not run | Checked separately. |
-| Mixed answer, claim 2 | unsupported | unsupported | not run | Negation reversal. |
-| Rule and exception | unsupported | unsupported | not run | Sale-item exception to the return rule. |
-| Dropped nonnumeric condition | unsupported | supported | not run | Dropped `when items are unused`; **false support**. |
+| Exact support | supported | supported | supported | supported |
+| Paraphrase | supported | unsupported | supported | supported |
+| Added detail | unsupported | unsupported | unclear | unclear |
+| Changed number | unsupported | unsupported | unsupported | unsupported |
+| Negation | unsupported | unsupported | unsupported | unsupported |
+| Missing condition | unsupported | supported | supported | unclear |
+| Mixed answer, claim 1 | supported | supported | supported | supported |
+| Mixed answer, claim 2 | unsupported | unsupported | unsupported | unsupported |
+| Rule and exception | unsupported | unsupported | unclear | unclear |
+| Dropped nonnumeric condition | unsupported | supported | supported | unclear |
 
-The baseline has **2 false supports out of 7 unsupported claims**. There is no
-NLI checker in the repository yet; its column is unrun. A later NLI checker
-should run these same cases before being chosen as the final checker.
+On these ten entries the baseline and small model each falsely approve two
+of seven unsupported entries; the base model abstains on both. These examples
+are not an independent benchmark: some entries repeat a claim.
+
+## Experiments: lexical vs NLI
+
+The separate `eval/cases.json` contains 65 hand-written cases, split into 34
+`tune` and 31 `heldout` cases. Binary expected labels mean that the full
+reference does or does not justify the claim. `unclear` is an abstention, not
+a correct approval. The sets are small and contain related templates, so the
+following results are illustrative, not benchmark claims.
+
+| Heldout result | Lexical | NLI small | NLI base |
+|---|---:|---:|---:|
+| Supported claims approved | 2/8 | 6/8 | 6/8 |
+| Unsupported claims wrongly approved | 8/23 | 5/23 | 4/23 |
+| Unsupported claims unclear | 2/23 | 4/23 | 4/23 |
+| Unsupported claims rejected | 13/23 | 14/23 | 15/23 |
+
+Both NLI models approved all three heldout paraphrases; lexical approved none.
+All three heldout negation-scope traps were wrongly approved by lexical and
+rejected by both NLI judges. Conversely, the small model wrongly approved all
+four heldout dropped-condition cases; the base model approved three and
+abstained on one. Both wrongly approved a heldout role reversal. Number
+guards reject the valid inference that an $80 order qualifies under an over
+$75 rule, and single-sentence retrieval can prevent multi-sentence support.
+
+Thresholds of 0.80 (small) and 0.85 (base) were chosen using the tune split:
+they reduce wrong approvals compared with 0.50 without reducing supported
+approvals on that split. The heldout results above were not used to select
+them. High model confidence still failed on several dropped conditions.
+On this Windows CPU, earlier full 65-case runs took about 26 seconds for
+small and 65 seconds for base including model loading; timings vary.
+
+```bash
+python evaluate.py --judge lexical --split heldout --misses
+python evaluate.py --judge nli-small --split heldout --misses
+python evaluate.py --judge nli-base --split heldout --misses
+```
+
+The pinned models are `cross-encoder/nli-deberta-v3-xsmall` (Apache-2.0)
+and `MoritzLaurer/DeBERTa-v3-base-mnli-fever-anli` (MIT). Revisions and
+thresholds are in `nli_judge.py`. Scores are mapped using each model's own
+label configuration.
 
 ## How a verdict is made
 
@@ -122,7 +188,7 @@ flowchart LR
    function words; relation words (`within`, `after`, `over`, `and`, `or`),
    numbers, and negation words are kept. No shared word means `evidence: null`
    and `unsupported`.
-3. **Check the claim** against that sentence, in order:
+3. **Check the claim** against that sentence. In lexical mode:
    - every number in the claim must appear in the sentence;
    - the claim and the sentence must both be negated or both affirmative
      (contractions such as `can't` are expanded first);
@@ -138,9 +204,9 @@ That is the whole rule. A claim with no checkable words left (`"Not."`,
 ## Design decision: retrieval and checking are separate
 
 `retrieve_passage` answers "which passage is this claim about?";
-`check_support` answers "does that passage pass this claim?". The CLI and the
-JSON shape only talk to `check_answer`, so an NLI judge can replace
-`check_support` without touching retrieval, splitting, or the output format.
+`check_support` answers "does that passage pass this claim?". The optional NLI
+judge plugs into `check_answer` without changing retrieval, splitting, or the
+output format.
 
 ## Where it gets wrong
 
@@ -176,21 +242,22 @@ exception may retrieve the general rule and explain a missing word from it.
 
 ## If I had more time
 
-Add an optional NLI judge behind `check_support(claim, evidence)` with the
-number and negation checks kept as deterministic guards, and split compound
-claims so each clause can cite its own evidence sentence.
+Split compound claims so each clause can cite its own evidence sentence, and
+improve retrieval for rules with exceptions.
 
 ## Repository layout
 
 ```
 checker.py                 # splitter, retrieval, support rules, CLI
+nli_judge.py               # optional model-based judge
+evaluate.py                # evaluation harness
+eval/cases.json            # hand-labelled tune and heldout cases
+requirements-nli.txt       # optional dependencies
 examples/policy.txt        # reference document
 examples/supported_answer.txt
 examples/unsupported_answer.txt
 examples/mixed_answer.txt
 tests/test_checker.py      # unittest suite (python -m unittest)
-eval_cases.json            # human-labelled challenge cases
-tests/test_evaluation.py   # baseline results and false-support count
 ```
 
 All example text is invented for this exercise. The repository contains no
